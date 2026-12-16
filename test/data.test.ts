@@ -5,6 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { Task, TaskView } from '../src/shared/types.ts'
+import { locate } from '../src/service/acp.ts'
 import { Feed, makeApi } from '../src/service/api.ts'
 import { fileKV, secret, socketPath } from '../src/service/files.ts'
 import { browse, clientProjects } from '../src/service/folders.ts'
@@ -184,6 +185,15 @@ test('网页只接受自己打开的页面', async () => {
   const other = await new Promise<number>((r) => get2({ host: '127.0.0.1', port: new URL(at).port, headers: { host: 'evil.test', cookie } }, (x) => r(x.statusCode!)))
   assert.equal(other, 403)
   web.close()
+})
+
+test('指定的 agy 不存在时，使用正常安装的', async () => {
+  const dir = temp()
+  const exe = path.join(dir, process.platform === 'win32' ? 'agy.exe' : 'agy')
+  writeFileSync(exe, '')
+  const env = { PATH: dir, LOCALAPPDATA: temp() }
+  if (process.platform === 'win32') assert.deepEqual(await locate({ ...env, AGY_TASKS_AGY: path.join(dir, 'none.exe') }), [exe])
+  assert.deepEqual(await locate({ ...env, AGY_TASKS_AGY: exe }), [exe])
 })
 
 test('任务保存后，再打开页面不会重新出现填好的弹窗', async () => {

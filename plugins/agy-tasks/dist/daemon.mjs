@@ -48,7 +48,7 @@ var MISSING = "没有找到 agy 命令行，任务无法执行。";
 var exists = (f) => access(f).then(() => true, () => false);
 async function locate(env = process.env) {
   const given = env.AGY_TASKS_AGY;
-  if (given) return /\.m?js$/.test(given) ? [process.execPath, given] : [given];
+  if (given && await exists(given)) return /\.m?js$/.test(given) ? [process.execPath, given] : [given];
   const win = process.platform === "win32";
   const own = win ? [env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "agy", "bin")] : [path.join(os.homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
   for (const dir2 of [...own, ...(env.PATH ?? env.Path ?? "").split(path.delimiter)]) {

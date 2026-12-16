@@ -37,7 +37,7 @@ const exists = (f: string) => access(f).then(() => true, () => false)
 export async function locate(env = process.env): Promise<string[] | undefined> {
   // 指定其他位置的 agy，开发和测试时使用
   const given = env.AGY_TASKS_AGY
-  if (given) return /\.m?js$/.test(given) ? [process.execPath, given] : [given]
+  if (given && (await exists(given))) return /\.m?js$/.test(given) ? [process.execPath, given] : [given]
   const win = process.platform === 'win32'
   const own = win ? [env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'agy', 'bin')] : [path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin']
   for (const dir of [...own, ...(env.PATH ?? env.Path ?? '').split(path.delimiter)]) {

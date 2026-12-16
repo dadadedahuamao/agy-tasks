@@ -89,7 +89,7 @@ export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
         }}
       >
         <Icon n="folder" s />
-        <input class="bare mono" placeholder="粘贴文件夹路径，按回车打开" aria-label="文件夹路径" value={text} onInput={(e) => (setBad(''), setText(e.currentTarget.value))} />
+        <input class="bare mono" spellcheck={false} autocomplete="off" placeholder="粘贴文件夹路径，按回车打开" aria-label="文件夹路径" value={text} onInput={(e) => (setBad(''), setText(e.currentTarget.value))} />
       </form>
       {bad && (
         <p class="err" role="alert">
@@ -131,6 +131,7 @@ export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
           </div>
           <div class="flist">
             <ul>{recent?.map((f) => row(f, false))}</ul>
+            {!recent && <p class="dim none">正在读取…</p>}
             {recent && !recent.length && <p class="dim none">还没有记录。可以浏览文件夹，或者粘贴路径。</p>}
           </div>
         </>
