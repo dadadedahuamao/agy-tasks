@@ -135,12 +135,8 @@
   cursor: default;
   opacity: 0.45;
 }
-.ot [tabindex="-1"]:focus {
+.ot :focus {
   outline: none;
-}
-.ot :focus-visible {
-  outline: 2px solid var(--run);
-  outline-offset: 2px;
 }
 .ot b,
 .ot strong {
@@ -414,7 +410,7 @@
   transition: box-shadow 0.15s;
 }
 .ot .search input:focus {
-  box-shadow: inset 0 0 0 1px var(--ink-3), 0 0 0 3px var(--hover);
+  box-shadow: inset 0 0 0 1px var(--ink-3);
 }
 .ot .search .ib {
   position: absolute;
@@ -1424,7 +1420,7 @@
 }
 .ot .inp:focus,
 .ot .inp:focus-within {
-  box-shadow: 0 0 0 1px var(--ink-3), 0 0 0 4px var(--hover);
+  box-shadow: inset 0 0 0 1px var(--ink-3);
 }
 .ot .inp.bad {
   box-shadow: 0 0 0 1px var(--danger), 0 0 0 4px var(--danger-soft);
@@ -2138,7 +2134,7 @@
   transition: box-shadow 0.15s;
 }
 .ot .composer:focus-within {
-  box-shadow: 0 0 0 1px var(--ink-3), 0 0 0 4px var(--hover);
+  box-shadow: inset 0 0 0 1px var(--ink-3);
 }
 .ot .composer textarea {
   flex: 1;
@@ -2433,7 +2429,8 @@
 .ot.w-s .top .btn .tx {
   display: none;
 }
-.ot.w-s .top > .btn {
+.ot.w-s .top > .btn,
+.ot.w-s .top .acts .btn.ghost {
   padding: 0 9px;
 }
 .ot.w-s .board {
@@ -2764,7 +2761,7 @@
   padding: 0 17px;
   min-height: clamp(185px,29vh,290px);
 }
-.ot .help-sheet:focus-within { border-color: var(--run); box-shadow: 0 0 0 3px var(--run-soft); }
+.ot .help-sheet:focus-within { border-color: var(--ink-3); }
 .ot .help-sheet :is(input,textarea) { width: 100%; outline: none; border: none; background: none; padding: 15px 0; }
 .ot .help-sheet input { font-size: 17px; font-weight: 600; border-bottom: 1px solid var(--line); }
 .ot .help-sheet textarea { resize: none; flex: 1; line-height: 1.8; }
