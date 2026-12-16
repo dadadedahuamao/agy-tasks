@@ -1,0 +1,20 @@
+/* 插件页面外层 */
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+body {
+  overflow: hidden;
+  background: #fff;
+}
+.dark body {
+  background: #121213;
+}
+.alone {
+  margin: 0;
+  padding: 24px;
+  font: 14px/1.6 system-ui, "Microsoft YaHei UI", sans-serif;
+  color: #6f6f73;
+}

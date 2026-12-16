@@ -1,0 +1,54 @@
+// 界面运行环境：时间、数据通道，以及按任务查询项目、目录和模型
+import type { Access, Meta, Prefer, TaskView, Workspace } from '../shared/types.ts'
+
+export interface Api {
+  request(name: string, input?: unknown): Promise<any>
+  on(event: string, handler: (payload: any) => void): () => void
+  /** 看板嵌在 Antigravity 应用里，主题由应用决定 */
+  embedded?: boolean
+}
+/** 演示模式会替换时间并冻结刷新，用于逐屏比对 */
+export const env = { now: () => Date.now(), frozen: false }
+
+/** recent 是最近用过的项目编号 */
+export const db: Meta & { prefer: Prefer; recent: string[] } = { projects: [], workspaces: [], agy: { ready: true, models: [] }, settings: { autoArchiveDays: 7 }, prefer: {}, recent: [] }
+
+export const projectName = (t: TaskView) => db.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName
+export const wsOf = (t: TaskView) => db.workspaces.find((w) => w.id === t.workspaceId)
+export const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+/** 显示分支名，不是 Git 仓库时显示目录名 */
+export const placeOf = (t: TaskView) => t.branch || wsOf(t)?.name || baseName(t.path)
+/** 项目的默认目录：优先上次用过的 */
+export const wsIn = (projectId: string) => {
+  const list = db.workspaces.filter((w) => w.projectId === projectId)
+  return (list.find((w) => w.id === db.prefer.workspaceId) ?? list[0])?.id ?? ''
+}
+export const wsLabel = (w: Workspace) => (w.branch ? `${w.name} · ${w.branch}` : w.name)
+export const defaultProject = () => db.workspaces.find((w) => w.id === db.prefer.workspaceId)?.projectId ?? db.projects[0]?.id ?? ''
+
+/* ---------- 模型与权限 ---------- */
+const EFFORT: Record<string, string> = { none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极高' }
+export const effortName = (id: string) => EFFORT[id] ?? id
+export const modelOf = (id?: string) => db.agy.models.find((m) => m.id === id)
+/** agy 设置里的默认模型当前账号能不能用 */
+export const defaultWorks = () => !db.agy.model || !db.agy.models.length || !!modelOf(db.agy.model)
+/** 沿用上次的选择；默认模型不可用时选第一个能用的 */
+export const defaultModel = (): { model?: string; effort?: string } => {
+  const { model, effort } = db.prefer
+  if (model && modelOf(model)) return { model, effort }
+  const m = db.agy.models[0]
+  return defaultWorks() || !m ? { effort: undefined } : { model: m.id, effort: m.effort }
+}
+export const modelLabel = (t: { model?: string; effort?: string }) => {
+  const id = t.model ?? db.agy.model
+  const name = id ? (modelOf(id)?.name ?? id) : '默认模型'
+  return t.effort ? `${name} · ${effortName(t.effort)}` : name
+}
+export const ACCESS: Record<Access, { name: string; icon: string; note: string }> = {
+  ask: { name: '逐项确认', icon: 'hand', note: '运行命令前先来问你；改文件问不问，按 agy 的权限设置' },
+  edit: { name: '自动改文件', icon: 'pencil', note: '项目内的文件直接修改，运行命令前问你' },
+  auto: { name: '自动执行', icon: 'shield-check', note: '能撤销的操作直接执行，有风险的才问你' },
+  full: { name: '完全放行', icon: 'shield-alert', note: '任何操作都不再询问' }
+}
+/** 「自动执行」要看账号和系统支不支持。已经选了的任务仍然显示 */
+export const accessIds = (cur?: Access) => (Object.keys(ACCESS) as Access[]).filter((id) => id !== 'auto' || db.agy.auto || cur === 'auto')

@@ -1,0 +1,126 @@
+// 界面和 agy 可以调用的全部方法，以及推送给界面的变化
+import path from 'node:path'
+import type { Change, Changes, Status, Task, TaskInput } from '../shared/types.ts'
+import { code, findProjects } from '../shared/util.ts'
+import type { ImagePart } from './images.ts'
+import { type Service, UserError } from './service.ts'
+
+type Params = Record<string, any>
+export type Api = (method: string, params: Params) => Promise<unknown>
+
+/** 保留最近的变化，界面用序号取之后的部分 */
+export class Feed {
+  private list: { seq: number; change: Change }[] = []
+  // 用时间作起点，后台重启后旧序号一定对不上，界面会重新读取
+  private seq = Date.now() * 1000
+  push(...change: Change) {
+    this.list.push({ seq: ++this.seq, change })
+    if (this.list.length > 400) this.list.splice(0, 200)
+  }
+  get last() {
+    return this.seq
+  }
+  since(n: unknown): Changes {
+    const from = Number(n)
+    const first = this.list[0]?.seq ?? this.seq + 1
+    if (!(from <= this.seq) || from < first - 1) return { seq: this.seq, list: [], reset: true }
+    const out: Change[] = []
+    const seen = new Set<string>()
+    // 同一任务只取最新的一次
+    for (const { seq, change } of [...this.list].reverse()) {
+      if (seq <= from) break
+      const key = change[0] === 'task' || change[0] === 'removed' ? change[1].id : change[0] === 'meta' ? 'meta' : String(seq)
+      if (!seen.has(key)) out.unshift(change)
+      seen.add(key)
+    }
+    return { seq: this.seq, list: out }
+  }
+}
+
+/** 客户端整页、客户端侧边和浏览器网页各自记住自己的视图 */
+const where = (p: Params) => (['page', 'side', 'web'].includes(p?.where) ? (p.where as string) : 'page')
+
+export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = () => {}): Api {
+  const table: Record<string, (p: Params) => unknown> = {
+    snapshot: async (p) => {
+      // 先取序号，读取期间的变化会再推送一次
+      const seq = feed.last
+      return { ...(await s.snapshot(where(p))), seq }
+    },
+    events: (p) => feed.since(p.since),
+    refresh: async () => {
+      await s.refresh(true)
+      return s.meta()
+    },
+    detail: (p) => s.detail(p.id),
+    'ui.save': (p) => {
+      const { where: _, ...ui } = p
+      s.ui = { ...s.ui, [where(p)]: ui }
+      saveUi(s.ui)
+      return null
+    },
+    'settings.save': (p) => s.saveSettings(p.autoArchiveDays),
+    'task.save': (p) => s.save(p as TaskInput),
+    'task.patch': (p) => s.patch(p.id, p),
+    'task.run': (p) => s.run(p.id, p.mode === 'new' ? 'new' : 'here'),
+    'task.stop': (p) => s.stop(p.id),
+    'task.reply': (p) => s.reply(p.id, p.text),
+    'task.decide': (p) => s.decide(p.id, p.request, p.decision),
+    'task.answer': (p) => s.answer(p.id, p.request, p.answers),
+    'task.open': (p) => s.open(p.id),
+    'task.tidy': (p) => s.tidy(p.id),
+    'task.accept': (p) => s.accept(p.id),
+    'task.reopen': (p) => s.reopen(p.id),
+    'task.archive': (p) => s.archive(p.id),
+    'task.restore': (p) => s.restore(p.id),
+    'task.delete': (p) => s.delete(p.id),
+    'task.undo': (p) => s.undo(p.token),
+    'image.put': (p) => s.images.put(p as ImagePart),
+    'image.thumb': (p) => s.images.thumb(p.id),
+    'image.read': (p) => s.images.read(p.id, Number(p.i) || 0),
+    'file.open': (p) => s.file(p.id, p.path, !!p.direct),
+    'folder.recent': () => s.recent(),
+    'folder.list': (p) => s.folders(p.path),
+    'project.add': (p) => s.addProject(p.path),
+    'project.remove': (p) => s.dropProject(p.id),
+    'tool.create': (p) => create(s, p),
+    'tool.list': (p) => list(s, p)
+  }
+  return async (method, params) => {
+    const fn = Object.hasOwn(table, method) ? table[method] : undefined
+    if (!fn) throw new UserError(`不支持的操作 ${method}`, 'invalid_params')
+    return fn(params ?? {})
+  }
+}
+
+/* ---------- 供 agy 在对话里使用 ---------- */
+const STATUS: Record<Status, string> = { todo: '未开始', running: '进行中', pending: '待处理', done: '已完成' }
+const line = (t: Task) => ({ code: code(t), title: t.title, project: t.projectName, status: STATUS[t.status], priority: t.priority, due: t.due, waiting_for: t.status === 'pending' ? t.run?.ask?.slice(0, 300) : undefined })
+
+async function create(s: Service, p: Params) {
+  await s.refresh()
+  const want = String(p.project ?? '').trim()
+  const flat = (x: string) => x.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
+  const last = (await s.snapshot()).prefer
+  // 目录取最长的匹配，子目录也能找到所在项目
+  const byPath = s.workspaces.filter((w) => want && (flat(want) + '/').startsWith(flat(w.path) + '/')).sort((a, b) => b.path.length - a.path.length)[0]
+  const named = want && !byPath ? findProjects(s.projects, want) : []
+  const exact = named.filter((x) => x.name.toLowerCase() === want.toLowerCase())
+  const pick = exact.length === 1 ? exact[0] : named.length === 1 ? named[0] : undefined
+  if (want && !byPath && !named.length && path.isAbsolute(want)) {
+    const { id } = await s.addProject(want)
+    return create(s, { ...p, project: id })
+  }
+  const w = byPath ?? (pick && s.workspaces.find((x) => x.projectId === pick.id)) ?? (want ? undefined : s.workspaces.find((x) => x.id === last.workspaceId))
+  if (!w) throw new UserError(`请指定项目。可选：${(named.length ? named : s.projects).slice(0, 30).map((x) => x.name).join('、') || '还没有项目，请先在看板里添加'}`, 'invalid_params')
+  const r = await s.save({
+    title: p.title, desc: p.description ?? '', accept: (Array.isArray(p.acceptance) ? p.acceptance : []).map((text: unknown) => ({ text: String(text), done: false })),
+    projectId: w.projectId, workspaceId: w.id, model: last.model, effort: last.effort, access: 'ask', priority: p.priority ?? 'normal',
+    worktree: !!p.worktree, start: p.start, due: p.due, run: !!p.run
+  })
+  return { ...line(s.store.tasks.get(r.task.id)!), error: r.error }
+}
+function list(s: Service, p: Params) {
+  const all = [...s.store.tasks.values()].filter((t) => !t.archivedAt && (!p.status || t.status === p.status)).sort((a, b) => b.updatedAt - a.updatedAt)
+  return { total: all.length, tasks: all.slice(0, 50).map(line) }
+}

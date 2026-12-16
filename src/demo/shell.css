@@ -1,0 +1,79 @@
+html, body, #app { height: 100%; margin: 0; overflow: hidden; }
+.pt { height: 100%; display: flex; flex-direction: column; background: #cdd3df; font: 13px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.dark .pt { background: #000; }
+.pt-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; background: #fff; color: #222; border-bottom: 1px solid #d5dae4; }
+.pt-bar span { color: #667; }
+.pt-bar i { flex: 1; }
+.pt-bar button, .pt-bar select { height: 28px; padding: 0 10px; border: 1px solid #d0d5df; border-radius: 7px; background: #fff; color: #222; font: inherit; cursor: pointer; display: inline-flex; align-items: center; }
+.pt-bar select { width: 210px; }
+.pt svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.pt svg.i.s { width: 14px; height: 14px; }
+.pt-win { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.pt-win > * { min-height: 0; }
+.pt:not(.bare) .pt-win { padding: 14px; }
+.pt:not(.bare) .pt-win > * { border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px rgba(20, 30, 60, 0.12), 0 24px 60px -20px rgba(20, 30, 60, 0.4); }
+.pt.small .pt-win > * { width: 1180px; max-width: 100%; justify-self: center; }
+
+.bw { display: flex; flex-direction: column; background: #dde2ec; color: #39405a; }
+.bw-tabs { flex: none; display: flex; align-items: center; gap: 12px; height: 40px; padding: 6px 10px 0; box-sizing: border-box; font-size: 12px; }
+.bw-tab { display: flex; align-items: center; gap: 8px; width: 190px; height: 34px; padding: 0 12px; box-sizing: border-box; border-radius: 10px 10px 0 0; background: #f6f8fc; }
+.bw-tab .logo { width: 15px; height: 15px; }
+.bw-tab svg.i { margin-left: auto; opacity: 0.6; }
+.bw-url { flex: none; display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 16px; background: #f6f8fc; }
+.bw-url svg.i { opacity: 0.65; }
+.bw-url span { flex: 1; display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 12px; border-radius: 99px; background: #e7ebf3; font-size: 12.5px; }
+.bw-app { flex: 1; min-height: 0; }
+.dark .bw { background: #05060a; color: #aeb5c6; }
+.dark .bw-tab, .dark .bw-url { background: #20242f; }
+.dark .bw-url span { background: #12151d; }
+
+/* Antigravity 客户端 */
+.ac { --g: #fafafa; --s: #fff; --l: #ececed; --on: #eaeaea; --t: #1b1b1d; --m: #6f6f73; display: flex; flex-direction: column; background: var(--g); color: var(--t); font: 14px/1.6 "Google Sans Text", "Google Sans", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.dark .ac { --g: #19191a; --s: #121213; --l: #2a2a2d; --on: #2a2a2c; --t: #e6e6e8; --m: #98989f; }
+.ac-bar { flex: none; display: flex; align-items: center; gap: 16px; height: 46px; padding: 0 18px; box-sizing: border-box; }
+.ac-bar svg.i { color: var(--t); opacity: 0.82; }
+.ac .ag { width: 19px; height: 19px; margin-right: -10px; }
+.ac-bar > svg.s:nth-child(2) { width: 11px; height: 11px; }
+.ac-bar { position: relative; } .ac-bar .where { position: absolute; left: 298px; }
+.ac-bar .where span { color: var(--m); }
+.ac-bar > i { flex: 1; }
+.ac-bar .sys { display: flex; gap: 20px; margin-left: 12px; }
+.ac-bar .sys svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1; }
+.ac-body { flex: 1; min-height: 0; display: flex; padding: 0 8px 8px 0; }
+.ac aside { position: relative; flex: none; width: 282px; padding: 2px 10px 0 8px; box-sizing: border-box; }
+.ac aside p { display: flex; align-items: center; gap: 11px; height: 30px; margin: 0 0 6px; padding: 0 10px; border-radius: 8px; white-space: nowrap; }
+.ac aside p .logo { width: 16px; height: 16px; flex: none; }
+.ac aside p.sub, .ac aside p.conv { padding-left: 36px; gap: 9px; }
+.ac aside p.on { background: var(--on); }
+.ac aside p.prj { margin-bottom: 7px; padding-left: 8px; gap: 9px; }
+.ac aside small { display: flex; justify-content: space-between; align-items: center; margin: 22px 8px 8px; color: var(--m); font-size: 12.5px; }
+.ac aside .set { position: absolute; bottom: 2px; left: 8px; }
+.ac-sheet { flex: 1; min-width: 0; min-height: 0; background: var(--s); border-radius: 12px; box-shadow: 0 0 0 1px var(--l); overflow: hidden; }
+.ac-chat { position: relative; padding: 22px 26px; margin-right: 8px; flex: 0.82; display: flex; flex-direction: column; gap: 14px; }
+.ac-chat p { margin: 0; line-height: 1.75; }
+.ac-chat .me { align-self: flex-end; padding: 8px 14px; border-radius: 16px; background: var(--on); }
+.ac-chat .step { display: flex; align-items: center; gap: 8px; color: var(--m); }
+.ac .cmp { margin-top: auto; padding: 0 5px 5px; border-radius: 24px; background: var(--g); box-shadow: inset 0 0 0 1px var(--l); }
+.ac .cmp > div { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; color: var(--m); font-size: 13px; white-space: nowrap; overflow: hidden; }
+.ac .cmp > div svg:not(:first-child) { margin-left: 8px; }
+.ac .cmp section { display: grid; gap: 14px; padding: 12px 10px 8px 14px; border-radius: 20px; background: var(--s); box-shadow: 0 0 0 1px var(--l); color: var(--m); overflow: hidden; white-space: nowrap; }
+.ac .cmp footer { display: flex; align-items: center; gap: 8px; color: var(--t); font-size: 13px; }
+.ac .cmp em { font-style: normal; color: var(--m); }
+.ac .cmp i { flex: 1; }
+.ac .cmp b { width: 28px; height: 28px; border-radius: 50%; background: var(--t); }
+.ac-side { display: flex; flex-direction: column; flex: 1; }
+.ac-side nav { flex: none; display: flex; align-items: center; gap: 4px; height: 42px; padding: 0 10px; border-bottom: 1px solid var(--l); color: var(--m); font-size: 13px; }
+.ac-side nav span { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 8px; }
+.ac-side nav .on { background: var(--on); color: var(--t); }
+.ac-side nav .logo { width: 15px; height: 15px; }
+.ac-side .ac-app { flex: 1; min-height: 0; }
+
+.tw { display: flex; flex-direction: column; background: #10131b; color: #d7dcea; }
+.tw-bar { flex: none; height: 40px; padding: 6px 10px 0; box-sizing: border-box; background: #232836; }
+.tw-bar span { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 16px; border-radius: 10px 10px 0 0; background: #10131b; font-size: 12px; }
+.tw pre { margin: 0; padding: 26px 30px; font: 15px/1.75 "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace; white-space: pre-wrap; }
+.tw i { font-style: normal; color: #7d869c; }
+.tw b { color: #fff; }
+.tw u { text-decoration: none; color: #8cb3ff; }
+.tw em { font-style: normal; color: #3fb17d; }
+.tw s { display: inline-block; width: 9px; height: 18px; vertical-align: -3px; background: #d7dcea; }

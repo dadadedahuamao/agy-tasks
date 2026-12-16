@@ -1,0 +1,166 @@
+// 界面与后台共用的数据类型
+
+export type Status = 'todo' | 'running' | 'pending' | 'done'
+export type Priority = 'urgent' | 'high' | 'normal' | 'low'
+/** 待处理的原因 */
+export type Reason = 'question' | 'permission' | 'review' | 'paused' | 'failed' | 'stopped' | 'lost'
+export type FeedKind = 'start' | 'read' | 'search' | 'edit' | 'run' | 'web' | 'ask' | 'reply' | 'done' | 'stop' | 'fail' | 'other'
+/** 执行权限：逐项确认、自动改文件、自动执行、完全放行 */
+export type Access = 'ask' | 'edit' | 'auto' | 'full'
+
+/** images 是图片编号，文件由后台保存 */
+export interface Check { text: string; done: boolean; images?: string[] }
+export interface FeedItem { at: number; kind: FeedKind; text: string; detail?: string; names?: string[]; n?: number }
+/** 会话里的一条内容。连续的同类操作合并成一条 tool */
+export interface Msg { role: 'user' | 'agent' | 'tool' | 'error'; text: string; kind?: FeedKind; n?: number }
+/** 非 Git 目录没有行数，add、del 为 -1 */
+export interface FileChange { path: string; add: number; del: number }
+
+export interface Question { id: string; title: string; text: string; options: { name: string; note?: string }[] }
+/** agy 暂停下来等待答复的请求，可以直接在看板里处理 */
+export interface Request {
+  id: string
+  kind: 'command' | 'file' | 'access' | 'question' | 'other'
+  /** 要执行的命令、要写入的目录或申请的权限 */
+  what?: string
+  cwd?: string
+  why?: string
+  /** agy 提供的「以后都允许」，内容是它的原始说明 */
+  always?: string
+  questions?: Question[]
+}
+export type Decision = 'allow' | 'always' | 'deny'
+
+export interface Run {
+  thread?: string
+  branch: string
+  path: string
+  /** 看板为这次执行新建的工作树目录 */
+  worktree?: string
+  startedAt: number
+  endedAt?: number
+  now: string
+  /** [分钟序号, 工具调用次数]，只保留最近 12 分钟 */
+  calls: [number, number][]
+  feed: FeedItem[]
+  files: FileChange[]
+  base?: string
+  baseline?: Record<string, string>
+  ask?: string
+  request?: Request
+  /** agy 已经报告过完成，之后的补充对话不再要求标记 */
+  reported?: boolean
+  result?: string
+  messages?: Msg[]
+  /** 这一轮在终端里进行，不由看板控制 */
+  outside?: boolean
+  /** 会话里已知的用户发言（只留开头），用来发现在终端里新说的话 */
+  said?: string[]
+  /** 会话最近一次写入的时间 */
+  stamp?: number
+  /** 停止时 agy 还没有看到的补充要求，下次继续时一并发送 */
+  unsent?: string[]
+}
+
+export interface Task {
+  id: string
+  no: number
+  title: string
+  desc: string
+  images?: string[]
+  accept: Check[]
+  projectId: string
+  projectName: string
+  workspaceId: string
+  branch: string
+  path: string
+  /** 不填时使用 agy 设置里的默认模型 */
+  model?: string
+  effort?: string
+  access: Access
+  priority: Priority
+  worktree: boolean
+  start?: string
+  due?: string
+  status: Status
+  reason?: Reason
+  createdAt: number
+  updatedAt: number
+  doneAt?: number
+  archivedAt?: number
+  run?: Run
+}
+
+/** 列表用的摘要，不含动态、文件和会话内容 */
+export interface TaskView extends Omit<Task, 'run'> {
+  run?: Pick<Run, 'startedAt' | 'endedAt' | 'now' | 'calls' | 'ask' | 'request' | 'thread' | 'worktree' | 'outside'>
+}
+export interface TaskDetail {
+  id: string
+  feed: FeedItem[]
+  files: FileChange[]
+  messages: Msg[]
+  result?: string
+}
+
+/** dir 是项目所在文件夹的名称，path 是完整位置 */
+export interface Project { id: string; name: string; git: boolean; dir?: string; path?: string }
+/** 添加项目时看到的文件夹 */
+export interface Folder { name: string; path: string; git: boolean; at?: number; added?: boolean }
+export interface FolderList { path: string; parent?: string; git?: boolean; added?: boolean; list: Folder[] }
+/** 项目目录或已有的工作树，id 就是目录 */
+export interface Workspace { id: string; projectId: string; name: string; branch: string; path: string }
+export interface Model { id: string; name: string; note?: string; efforts: string[]; effort: string }
+export interface Agy {
+  ready: boolean
+  version?: string
+  /** 不能执行的原因：没有找到程序、没有登录、版本过低 */
+  problem?: string
+  /** 在终端运行它可以解决问题 */
+  fix?: string
+  models: Model[]
+  /** 当前账号和系统能不能用「自动执行」 */
+  auto?: boolean
+  /** agy 设置里的默认模型和推理强度。模型不在 models 里说明当前账号用不了 */
+  model?: string
+  effort?: string
+}
+export interface Settings { autoArchiveDays: number }
+
+export interface Meta {
+  projects: Project[]
+  workspaces: Workspace[]
+  agy: Agy
+  settings: Settings
+}
+export interface Prefer { workspaceId?: string; model?: string; effort?: string; access?: Access; worktree?: boolean }
+export interface Snapshot extends Meta {
+  tasks: TaskView[]
+  /** 新建任务的默认值，沿用最近一次的选择 */
+  prefer: Prefer
+  ui: unknown
+  readOnly?: boolean
+  /** 之后用它获取增量变化 */
+  seq: number
+}
+export type Change = ['task', TaskView] | ['removed', { id: string }] | ['meta', Meta] | ['notice', string]
+/** reset 为真时界面需要重新读取全部数据 */
+export interface Changes { seq: number; list: Change[]; reset?: boolean }
+
+export interface TaskInput {
+  id?: string
+  title: string
+  desc: string
+  images?: string[]
+  accept: Check[]
+  projectId: string
+  workspaceId: string
+  model?: string
+  effort?: string
+  access: Access
+  priority: Priority
+  worktree: boolean
+  start?: string | null
+  due?: string | null
+  run?: boolean
+}

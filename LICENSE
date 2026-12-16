@@ -1,0 +1,45 @@
+Copyright (c) 2026 程小虎 (dadadedahuamao). All Rights Reserved.
+
+SOURCE-AVAILABLE LICENSE — NO DERIVATIVE WORKS
+
+This repository is made publicly visible for viewing and personal, non-commercial use of the software as-is. It is NOT open-source software.
+
+1. Permitted Use
+   You may view the source code and download, install, and use the unmodified official software solely for personal, non-commercial purposes.
+
+2. Prohibited Actions
+   Without the prior express written permission of the copyright holder, you may NOT:
+   - Modify, adapt, translate, reverse-engineer, fork for development, or create any derivative works based on any part of this project (including source code, build artifacts, UI designs, prototypes, icons, and documentation);
+   - Copy, redistribute, republish, mirror, sublicense, rent, lease, or sell any part of this project;
+   - Use any part of this project for commercial purposes, or integrate/embed it into any other product, plugin, or service;
+   - Remove, obscure, or alter any copyright notices or this license notice.
+
+3. Third-Party Components
+   This license applies only to the original works of this project. Third-party open-source components referenced or bundled by this project (such as Preact and Lucide) remain governed by their respective original licenses.
+
+4. Disclaimer
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OF THE SOFTWARE.
+
+------------------------------------------------------------------------
+
+版权所有 (c) 2026 程小虎 (dadadedahuamao)。保留所有权利。
+
+源码可见许可协议 —— 禁止二次开发与衍生作品
+
+本仓库仅以“源码可见（Source-Available）”形式公开，不属于开源软件。
+
+1. 允许范围
+   你仅可出于个人非商业目的查看本仓库源码，并按原样下载、安装和使用官方未修改版本。
+
+2. 禁止行为
+   未经版权所有者事先明确书面授权，严禁任何个人或组织对本项目（包括但不限于源代码、构建产物、界面设计、交互原型、图标与文档）实施以下行为：
+   - 修改、改编、翻译、二次开发或基于本项目制作任何衍生作品；
+   - 复制、重新打包、镜像发布、再分发、转授权、出租或出售；
+   - 将本项目任何部分用于商业用途，或集成、嵌入到其他产品、插件或服务中；
+   - 删除、隐藏或篡改任何版权声明及本许可协议。
+
+3. 第三方组件说明
+   本许可仅适用于本项目原创内容。本项目引用或附带的第三方开源组件（如 Preact 和 Lucide）仍分别适用其各自的原始开源协议。
+
+4. 免责声明
+   本软件按“现状”提供，不附带任何明示或暗示的担保。因使用或无法使用本软件所产生的任何直接或间接损失，版权所有者均不承担责任。

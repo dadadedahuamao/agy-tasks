@@ -1,0 +1,58 @@
+// agy 保存在本机的会话：看有没有新内容、是否正在别的窗口里打开，以及在终端里打开
+import { execFile } from 'node:child_process'
+import { stat } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { cleanEnv, locate } from './acp.ts'
+
+export interface Talks {
+  /** 最近一次写入的时间，以及是否可能被某个进程打开着。会话不存在时为空 */
+  stamp(id: string): Promise<{ at: number; open: boolean } | undefined>
+  /** 确认会话是不是正被别的 agy 打开 */
+  busy(id: string): Promise<boolean>
+  /** 在新的终端窗口里继续会话 */
+  show(id: string, cwd: string): Promise<void>
+}
+export const geminiDir = () => process.env.AGY_TASKS_GEMINI || path.join(os.homedir(), '.gemini')
+const file = (id: string) => path.join(geminiDir(), 'antigravity-cli', 'conversations', id + '.db')
+const run = (cmd: string, args: string[], env = cleanEnv()) =>
+  new Promise<string>((ok, no) => execFile(cmd, args, { windowsHide: true, timeout: 2e4, env, maxBuffer: 4 << 20 }, (e, out, err) => (e ? no(new Error(err.trim() || e.message)) : ok(out))))
+const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+
+export const talks: Talks = {
+  async stamp(id) {
+    const [db, wal] = await Promise.all([file(id), file(id) + '-wal'].map((f) => stat(f).catch(() => null)))
+    return db ? { at: Math.max(db.mtimeMs, wal?.mtimeMs ?? 0), open: !!wal } : undefined
+  },
+  async busy(id) {
+    // 打开着的会话旁边一定有这个文件；异常退出也会留下它，所以再向 agy 确认
+    if (!(await this.stamp(id))?.open) return false
+    const cmd = await locate()
+    if (!cmd) return false
+    const out = await run(cmd[0]!, [...cmd.slice(1), 'conversations', 'list', '--limit', '0', '--sort', 'age']).catch(() => '')
+    return new RegExp(`^\\W*${id}\\b.*\\bactive\\b`, 'mi').test(out)
+  },
+  async show(id, cwd) {
+    const cmd = await locate()
+    if (!cmd) throw new Error('没有找到 agy 命令行')
+    const dir = (await stat(cwd).catch(() => null)) ? cwd : os.homedir()
+    if (process.platform === 'win32') {
+      // 通过环境变量传递，目录名里的特殊字符不会被当作命令
+      const script = "$a = @($env:AT_ARGS -split '\\|'); Start-Process -FilePath $env:AT_EXE -ArgumentList $a -WorkingDirectory ([Management.Automation.WildcardPattern]::Escape($env:AT_DIR))"
+      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { ...cleanEnv(), AT_EXE: cmd[0], AT_ARGS: [...cmd.slice(1).map((x) => `"${x}"`), '--conversation', id].join('|'), AT_DIR: dir })
+      return
+    }
+    const line = `cd ${sh(dir)} && ${cmd.map(sh).join(' ')} --conversation ${sh(id)}`
+    if (process.platform === 'darwin') {
+      await run('osascript', ['-e', `tell application "Terminal"\nactivate\ndo script ${JSON.stringify(line)}\nend tell`])
+      return
+    }
+    for (const [term, ...args] of [['x-terminal-emulator', '-e'], ['gnome-terminal', '--'], ['konsole', '-e'], ['xterm', '-e']] as const)
+      if (await run('which', [term]).then(() => true, () => false)) {
+        const { spawn } = await import('node:child_process')
+        spawn(term, [...args, 'sh', '-c', line], { detached: true, stdio: 'ignore', env: cleanEnv() }).on('error', () => {}).unref()
+        return
+      }
+    throw new Error(`没有找到终端程序。可以自己运行：agy --conversation ${id}`)
+  }
+}

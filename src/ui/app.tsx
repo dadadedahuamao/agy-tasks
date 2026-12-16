@@ -1,0 +1,646 @@
+// 应用根组件：载入数据、接收推送、执行操作、保存界面状态
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import type { Decision, Folder, Meta, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
+import { code, dayKey, monday, recentProjects } from '../shared/util.ts'
+import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
+import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
+import { type Api, db, env } from './env.ts'
+import { bindImages } from './images.tsx'
+import { About, ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
+import { FolderPicker } from './folders.tsx'
+import { FilterPop, MorePop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
+import { Board, EMPTY, type Filter, Inbox, List, matches, Timeline } from './views.tsx'
+
+export type ModalState =
+  | { type: 'new'; init?: Partial<Draft>; schedule?: boolean }
+  | { type: 'edit'; id: string; init?: Partial<Draft> }
+  | { type: 'reject'; id: string; text?: string }
+  | { type: 'run' | 'chat' | ConfirmType; id: string }
+  | { type: 'policy' | 'about' | 'folder' }
+export interface PopState {
+  type: 'project' | 'filter' | 'quick' | 'menu' | 'priority' | 'more'
+  anchor: Anchor
+  id?: string
+  inDrawer?: boolean
+}
+interface Toast {
+  text: string
+  undo?: string
+  bad?: boolean
+  k: number
+}
+export interface Actions {
+  busy: boolean
+  filtered: boolean
+  open(id: string): void
+  close(): void
+  modal(m: ModalState): void
+  closeModal(): void
+  pop(p: PopState): void
+  closePop(): void
+  menu(id: string, anchor: Anchor, inDrawer?: boolean): void
+  drag(t: TaskView | null): void
+  canDrop(t: TaskView, s: Status): boolean
+  drop(t: TaskView, s: Status): void
+  draft(v: unknown): void
+  /** 提示一条问题，不影响当前操作 */
+  warn(text: string): void
+  patch(t: TaskView, p: Partial<Pick<Task, 'priority' | 'accept'>>): void
+  save(v: TaskInput): void
+  run(t: TaskView, mode: 'here' | 'new'): void
+  accept(t: TaskView): void
+  reopen(t: TaskView): void
+  confirm(t: TaskView): void
+  resume(t: TaskView): void
+  reply(t: TaskView, text: string, msg?: string): void
+  /** 在会话窗口里发送，返回是否成功 */
+  send(t: TaskView, text: string): Promise<boolean>
+  /** 处理 agy 的授权请求 */
+  decide(t: TaskView, request: string, decision: Decision): void
+  /** 回答 agy 的提问 */
+  answer(t: TaskView, request: string, answers: Record<string, string>): void
+  /** 在终端里打开 agy 的这次会话 */
+  thread(t: TaskView): void
+  /** 用默认程序打开任务改动过的文件 */
+  file(t: TaskView, path: string): void
+  addProject(f: Folder): void
+  dropProject(id: string): void
+  theme(v: Theme): void
+  sure(type: ConfirmType, t: TaskView): void
+  policy(days: number): void
+}
+export type View = 'board' | 'list' | 'timeline' | 'inbox'
+export type Theme = 'auto' | 'light' | 'dark'
+/** 交给后台暂存的界面状态，重新打开看板时还原 */
+interface UiState {
+  view: View
+  f: Filter
+  drawer: string | null
+  tab: Tab
+  modal: ModalState | null
+  theme: Theme
+}
+/** 演示模式用来直接定位到某个界面 */
+export interface Stage {
+  x: Actions
+  root: HTMLElement
+  setView(v: View): void
+  setF(p: Partial<Filter>): void
+  setTab(t: Tab): void
+  setDrawer(id: string | null): void
+  setModal(m: ModalState | null): void
+  setPop(p: PopState | null): void
+}
+const VIEWS: [View, string, string][] = [['board', 'columns-3', '看板'], ['list', 'list', '列表'], ['timeline', 'gantt-chart', '时间线'], ['inbox', 'inbox', '等你处理']]
+
+const Illustration = () => (
+  <svg width="176" height="108" viewBox="0 0 176 108" fill="none" aria-hidden="true">
+    <rect x="10" y="22" width="60" height="72" rx="11" fill="var(--idle-soft)" />
+    <rect x="106" y="22" width="60" height="72" rx="11" fill="var(--idle-soft)" />
+    <rect x="18" y="32" width="44" height="22" rx="6" fill="var(--surface)" stroke="var(--line-2)" />
+    <rect x="25" y="40" width="24" height="5" rx="2.5" fill="var(--ink-4)" />
+    <rect x="114" y="32" width="44" height="22" rx="6" fill="var(--surface)" stroke="var(--line-2)" />
+    <circle cx="123" cy="43" r="4" fill="var(--done-dot)" />
+    <rect x="131" y="40.5" width="20" height="5" rx="2.5" fill="var(--ink-4)" />
+    <g transform="rotate(-5 88 46)">
+      <rect x="56" y="30" width="64" height="34" rx="9" fill="var(--raised)" stroke="var(--line-2)" />
+      <rect x="66" y="39" width="34" height="5.5" rx="2.75" fill="var(--ink)" />
+      <circle cx="69" cy="53" r="3" fill="var(--run)" />
+      <rect x="76" y="50.5" width="26" height="5" rx="2.5" fill="var(--run-line)" />
+    </g>
+  </svg>
+)
+/** 不能执行时说明原因，需要在终端里处理的给出命令 */
+const Trouble = ({ busy, onCheck }: { busy: boolean; onCheck: () => void }) => {
+  const [copied, setCopied] = useState(false)
+  const { problem, fix } = db.agy
+  return (
+    <div class="warn bad strip" role="status">
+      <Icon n="circle-alert" s />
+      <span class="grow">
+        {problem}
+        {fix && <code>{fix}</code>}
+      </span>
+      {fix && (
+        <button class="btn sm" onClick={() => void navigator.clipboard.writeText(fix).then(() => setCopied(true), () => {})}>
+          {copied ? '已复制' : '复制命令'}
+        </button>
+      )}
+      <button class="btn sm" disabled={busy} onClick={onCheck}>
+        重新检查
+      </button>
+    </div>
+  )
+}
+const messageOf = (e: unknown) => {
+  const { code: c, message } = (e ?? {}) as { code?: string; message?: string }
+  if (c === 'timeout') return '操作超时，请稍后查看任务状态'
+  if (c === 'unavailable') return '任务看板的后台没有响应'
+  return message || '操作没有成功'
+}
+
+export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
+  bindImages(api)
+  const [phase, setPhase] = useState<'loading' | 'slow' | 'ready' | 'broken'>('loading')
+  const [tasks, setTasks] = useState<TaskView[]>([])
+  const [, repaint] = useState(0)
+  const [readOnly, setReadOnly] = useState(false)
+  const [view, setView] = useState<View>('board')
+  const [f, setF0] = useState<Filter>(EMPTY)
+  const [week, setWeek] = useState(() => monday(dayKey(env.now())))
+  const [drawer, setDrawer] = useState<string | null>(null)
+  const [tab, setTab] = useState<Tab>('activity')
+  const [modal, setModal] = useState<ModalState | null>(null)
+  const [pop, setPop] = useState<PopState | null>(null)
+  const [toast, setToast] = useState<Toast | null>(null)
+  const [dragging, setDrag] = useState<TaskView | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [theme, setTheme] = useState<Theme>('auto')
+  const [width0, setWidth] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const draft = useRef<unknown>(null)
+  const working = useRef(false)
+
+  const setF = (p: Partial<Filter>) => setF0((o) => ({ ...o, ...p }))
+  const say = (text: string, undo?: string) => setToast({ text, undo, k: Math.random() })
+  const fail = (e: unknown) => setToast({ text: messageOf(e), bad: true, k: Math.random() })
+  const put = (t: TaskView) => setTasks((l) => (l.some((o) => o.id === t.id) ? l.map((o) => (o.id === t.id ? t : o)) : [...l, t]))
+  const applyMeta = (m: Partial<Meta>) => {
+    Object.assign(db, m)
+    repaint((n) => n + 1)
+  }
+
+  /* ---------- 载入与推送 ---------- */
+  const restored = useRef(false)
+  const load = async (quiet = false) => {
+    if (!quiet) setPhase('loading')
+    const slow = quiet ? 0 : window.setTimeout(() => setPhase((p) => (p === 'loading' ? 'slow' : p)), 300)
+    // 后台可能还在启动，先重试几次再报错
+    for (let i = 0; ; i++) {
+      try {
+        const s: Snapshot = await api.request('snapshot')
+        const { tasks: list, ui, readOnly: ro, ...meta } = s
+        applyMeta(meta)
+        setTasks(list)
+        setReadOnly(!!ro)
+        if (!restored.current && ui) restoreUi(ui as UiState, list)
+        restored.current = true
+        if (focus.current) focusOn(focus.current)
+        setPhase('ready')
+        break
+      } catch {
+        if (quiet) break
+        if (i >= 3) {
+          setPhase('broken')
+          break
+        }
+        await new Promise((r) => setTimeout(r, 700))
+      }
+    }
+    clearTimeout(slow)
+  }
+  /** 从会话里打开时只看当前项目 */
+  const focus = useRef('')
+  const focusOn = (id: string) => {
+    focus.current = id
+    if (!db.projects.some((p) => p.id === id)) return
+    focus.current = ''
+    db.prefer = { ...db.prefer, workspaceId: db.workspaces.find((w) => w.projectId === id)?.id }
+    setF({ project: [id] })
+  }
+  const restoreUi = (u: UiState, list: TaskView[]) => {
+    const exists = (id: string) => list.some((t) => t.id === id)
+    setView(u.view)
+    setTheme(u.theme ?? 'auto')
+    setF0({ ...EMPTY, ...u.f })
+    setTab(u.tab)
+    if (u.drawer === 'archive' || (u.drawer && exists(u.drawer))) setDrawer(u.drawer)
+    if (u.modal && (!('id' in u.modal) || exists(u.modal.id))) setModal(u.modal)
+  }
+  useEffect(() => {
+    const off = [
+      api.on('task', put),
+      api.on('removed', ({ id }: { id: string }) => setTasks((l) => l.filter((t) => t.id !== id))),
+      api.on('meta', applyMeta),
+      api.on('focus', focusOn),
+      api.on('notice', (text: string) => fail({ message: text })),
+      api.on('reset', () => void load(true))
+    ]
+    void load()
+    return () => off.forEach((fn) => fn())
+  }, [])
+
+  // 分支可能已经切换，新建时重新读取
+  const creating = modal?.type === 'new' || pop?.type === 'quick'
+  useEffect(() => {
+    if (creating && restored.current) void load(true)
+  }, [creating])
+  // 时间文案每 30 秒刷新一次；标签页重新可见时补齐期间的变化
+  useEffect(() => {
+    if (env.frozen) return
+    const i = setInterval(() => repaint((n) => n + 1), 3e4)
+    const back = () => document.visibilityState === 'visible' && restored.current && void load(true)
+    document.addEventListener('visibilitychange', back)
+    return () => {
+      clearInterval(i)
+      document.removeEventListener('visibilitychange', back)
+    }
+  }, [])
+  const noProject = phase === 'ready' && !db.projects.length && !tasks.length
+  useEffect(() => {
+    if (env.frozen || api.embedded) return
+    const media = matchMedia('(prefers-color-scheme: dark)')
+    const paint = () => document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'auto' && media.matches))
+    paint()
+    media.addEventListener('change', paint)
+    return () => media.removeEventListener('change', paint)
+  }, [theme])
+
+  /* ---------- 界面状态暂存 ---------- */
+  const ui = useRef<UiState | null>(null)
+  const saving = useRef(0)
+  const saveUi = () => {
+    if (!restored.current || env.frozen) return
+    clearTimeout(saving.current)
+    saving.current = window.setTimeout(() => {
+      const u = ui.current!
+      let m = u.modal
+      // 只还原含有输入内容的弹窗
+      if (m?.type === 'new' || m?.type === 'edit') m = { ...m, init: (draft.current as Draft) ?? m.init }
+      else if (m?.type === 'reject') m = { ...m, text: (draft.current as string) ?? m.text }
+      else m = null
+      void api.request('ui.save', { ...u, modal: m }).catch(() => {})
+    }, 300)
+  }
+  ui.current = { view, f, drawer, tab, modal, theme }
+  useEffect(saveUi, [view, f, drawer, tab, modal, theme, phase])
+
+  useEffect(() => {
+    if (!toast || env.frozen) return
+    const i = setTimeout(() => setToast(null), toast.bad ? 8000 : toast.undo ? 6000 : 4200)
+    return () => clearTimeout(i)
+  }, [toast])
+
+  /* ---------- 操作 ---------- */
+  /** 同一时间只执行一个操作，避免重复提交。失败时界面保持原样并说明原因 */
+  const act = async (fn: () => Promise<void>) => {
+    if (working.current) return
+    working.current = true
+    setBusy(true)
+    try {
+      await fn()
+    } catch (e) {
+      fail(e)
+    } finally {
+      working.current = false
+      setBusy(false)
+    }
+  }
+  const openModal = (m: ModalState | null) => {
+    draft.current = null
+    setModal(m)
+  }
+  const change = (name: string, t: TaskView, text: string) =>
+    act(async () => {
+      const r: { task: TaskView; undo?: string } = await api.request(name, { id: t.id })
+      put(r.task)
+      setPop(null)
+      openModal(null)
+      say(text, r.undo)
+    })
+  const x: Actions = {
+    busy,
+    filtered: JSON.stringify(f) !== JSON.stringify(EMPTY),
+    open: (id) => {
+      setPop(null)
+      openModal(null)
+      setTab('activity')
+      setDrawer(id)
+    },
+    close: () => setDrawer(null),
+    modal: (m) => {
+      setPop(null)
+      openModal(m)
+    },
+    closeModal: () => openModal(null),
+    pop: setPop,
+    closePop: () => setPop(null),
+    menu: (id, anchor, inDrawer) => setPop({ type: 'menu', id, anchor, inDrawer }),
+    drag: setDrag,
+    canDrop: (t, s) => s !== t.status && !t.run?.request && ((s === 'running' && t.status !== 'done') || (s === 'done' && t.status !== 'running') || (s === 'todo' && t.status !== 'running')),
+    drop: (t, s) => {
+      setDrag(null)
+      if (s === 'running') openModal({ type: 'run', id: t.id })
+      else if (s === 'done') x.accept(t)
+      else x.reopen(t)
+    },
+    draft: (v) => {
+      draft.current = v
+      saveUi()
+    },
+    warn: (text) => fail({ message: text }),
+    patch: (t, p) => {
+      put({ ...t, ...p })
+      api.request('task.patch', { id: t.id, ...p }).then(put, (e) => {
+        put(t)
+        fail(e)
+      })
+    },
+    save: (v) =>
+      void act(async () => {
+        const r: { task: TaskView; error?: string } = await api.request('task.save', v)
+        put(r.task)
+        db.prefer = { workspaceId: v.workspaceId, model: v.model, effort: v.effort, access: v.access, worktree: v.worktree }
+        setPop(null)
+        openModal(null)
+        if (r.error) return fail({ message: `${code(r.task)} 已创建，但没有启动：${r.error}` })
+        say(v.id ? '修改已保存' : v.run ? `${code(r.task)} 已开始执行` : `已创建 ${code(r.task)}`)
+      }),
+    run: (t, mode) =>
+      void act(async () => {
+        put(await api.request('task.run', { id: t.id, mode }))
+        openModal(null)
+        say(`${code(t)} 已开始执行`)
+      }),
+    accept: (t) => void change('task.accept', t, '任务已完成'),
+    reopen: (t) => void change('task.reopen', t, '已移回「未开始」'),
+    confirm: (t) => x.reply(t, '确认，按当前方案继续。', '已确认，agy 继续执行'),
+    resume: (t) => x.reply(t, '继续完成上面的任务。', 'agy 继续执行'),
+    reply: (t, text, msg = '意见已发送，agy 继续处理') =>
+      void act(async () => {
+        put(await api.request('task.reply', { id: t.id, text }))
+        openModal(null)
+        say(msg)
+      }),
+    send: async (t, text) => {
+      let ok = false
+      await act(async () => {
+        put(await api.request('task.reply', { id: t.id, text }))
+        ok = true
+      })
+      return ok
+    },
+    decide: (t, request, decision) => void act(async () => put(await api.request('task.decide', { id: t.id, request, decision }))),
+    answer: (t, request, answers) => void act(async () => put(await api.request('task.answer', { id: t.id, request, answers }))),
+    thread: (t) => {
+      setPop(null)
+      void act(() => api.request('task.open', { id: t.id }))
+    },
+    file: (t, path) => void act(() => api.request('file.open', { id: t.id, path })),
+    theme: setTheme,
+    addProject: (o) =>
+      void act(async () => {
+        const { id, ...meta } = await api.request('project.add', { path: o.path })
+        applyMeta(meta)
+        openModal(null)
+        const p = db.projects.find((q) => q.id === id)
+        if (p) db.prefer = { ...db.prefer, workspaceId: db.workspaces.find((w) => w.projectId === p.id)?.id }
+        say(`已添加「${p?.name ?? o.name}」`)
+      }),
+    dropProject: (id) =>
+      void act(async () => {
+        const name = db.projects.find((p) => p.id === id)?.name
+        applyMeta(await api.request('project.remove', { id }))
+        setPop(null)
+        if (f.project.includes(id)) setF({ project: [] })
+        say(`已从看板移除「${name}」`)
+      }),
+    sure: (type, t) => {
+      if (type === 'move')
+        return void change('task.archive', t, '已移入归档').then(() => setDrawer((d) => (d === t.id ? null : d)))
+      if (type === 'restore') return void change('task.restore', t, '已恢复到看板')
+      void act(async () => {
+        if (type === 'stop' || type === 'tidy') put(await api.request('task.' + type, { id: t.id }))
+        else {
+          await api.request('task.delete', { id: t.id })
+          setDrawer((d) => (d === t.id ? null : d))
+          setTasks((l) => l.filter((o) => o.id !== t.id))
+        }
+        openModal(null)
+        say(type === 'stop' ? '任务已停止' : type === 'tidy' ? '工作树已删除' : '任务已删除')
+      })
+    },
+    policy: (days) =>
+      void act(async () => {
+        applyMeta({ settings: await api.request('settings.save', { autoArchiveDays: days }) })
+        openModal(null)
+        say('归档设置已保存')
+      })
+  }
+  const undo = (token: string) => {
+    setToast(null)
+    void act(async () => put((await api.request('task.undo', { token })).task))
+  }
+
+  /* ---------- 布局与快捷键 ---------- */
+  useLayoutEffect(() => {
+    const el = root.current!
+    const fit = () => setWidth(el.clientWidth)
+    fit()
+    const o = new ResizeObserver(fit)
+    o.observe(el)
+    return () => o.disconnect()
+  }, [])
+  const width = ([[1080, ' w-m'], [800, ' w-s'], [540, ' w-xs']] as const).map(([w, name]) => (width0 && width0 < w ? name : '')).join('')
+  const broken = phase === 'broken'
+  const locked = noProject || phase !== 'ready' || readOnly || !db.projects.length
+  /** 还在载入时先记下，载入完立刻打开 */
+  const wanted = useRef(false)
+  const create = () => {
+    if (!locked) openModal({ type: 'new' })
+    else wanted.current = phase === 'loading' || phase === 'slow'
+  }
+  useEffect(() => {
+    if (phase === 'loading' || phase === 'slow') return
+    if (wanted.current && !locked) openModal({ type: 'new' })
+    wanted.current = false
+  }, [phase])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (surfaceOpen() || /INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '') || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+      if (e.key === '/' && search.current) {
+        e.preventDefault()
+        search.current.focus()
+      }
+      if (e.key.toLowerCase() === 'n' && !locked) {
+        e.preventDefault()
+        openModal({ type: 'new' })
+      }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [locked])
+  useEffect(() => {
+    if (phase === 'ready' && stage) stage({ x, root: root.current!, setView, setF, setTab, setDrawer, setModal, setPop })
+  }, [phase])
+
+  /* ---------- 渲染 ---------- */
+  const byId = (id?: string | null) => (id ? tasks.find((t) => t.id === id) : undefined)
+  db.recent = useMemo(() => recentProjects(tasks), [tasks])
+  const live = useMemo(() => tasks.filter((t) => !t.archivedAt), [tasks])
+  const list = live.filter((t) => matches(t, f))
+  const waits = live.filter((t) => t.status === 'pending')
+  const t = modal && 'id' in modal ? byId(modal.id) : undefined
+  const pt = byId(pop?.id)
+  const dt = byId(drawer)
+  const detail = useDetail(api, (modal?.type === 'chat' ? t : dt) ?? null)
+  const extra = f.status.length + f.priority.length + (f.updated ? 1 : 0)
+  const pName = f.project.length ? (db.projects.find((p) => p.id === f.project[0])?.name ?? '项目已移除') : '全部项目'
+  const inbox = view === 'inbox'
+  const scoped = live.filter((t) => !f.project.length || f.project.includes(t.projectId))
+  const asking = scoped.filter((t) => t.status === 'pending').length
+  const usable = phase === 'ready' && live.length > 0
+  const heading = phase === 'loading' ? '' : phase === 'slow' ? '正在读取任务' : broken ? '后台未连接' : '任务看板'
+  // 页面标题带上待处理的数量，切到别的标签页也能看到
+  useEffect(() => {
+    if (!api.embedded) document.title = (waits.length ? `(${waits.length}) ` : '') + '任务看板'
+  }, [waits.length])
+  const tools = () => (
+    <>
+      <div class="seg" role="tablist" aria-label="视图">
+        {VIEWS.map(([k, i, n]) => (
+          <button role="tab" aria-selected={view === k} aria-label={k === 'inbox' && asking ? `${n}，${asking} 项` : n} title={n} onClick={() => setView(k)}>
+            <Icon n={i} s />
+            <span>{n}</span>
+            {k === 'inbox' && asking > 0 && <i class="num">{asking}</i>}
+          </button>
+        ))}
+      </div>
+      <span class="grow" />
+      <div class="search">
+        <Icon n="search" s />
+        <input
+          ref={search}
+          placeholder="搜索任务"
+          aria-label="搜索任务"
+          value={f.q}
+          onInput={(e) => setF({ q: e.currentTarget.value })}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || e.isComposing) return
+            setF({ q: '' })
+            e.currentTarget.blur()
+          }}
+        />
+        {f.q && (
+          <button class="ib sm" aria-label="清空搜索" onClick={() => setF({ q: '' })}>
+            <Icon n="x" s />
+          </button>
+        )}
+      </div>
+      <button class={'btn ghost' + (extra ? ' on' : '')} data-k="filter" aria-haspopup="menu" title="筛选" onClick={(e) => setPop({ type: 'filter', anchor: rectOf(e) })}>
+        <Icon n="list-filter" s />
+        <span class="tx">筛选</span>
+        {extra > 0 && <span class="num">{extra}</span>}
+      </button>
+    </>
+  )
+  const body = () => {
+    if (broken)
+      return (
+        <div class="welcome">
+          <h2>无法读取任务数据</h2>
+          <p>{api.embedded ? '任务看板的后台没有响应。已保存的任务不会丢失。' : '看板的后台已经退出。在 agy 里重新运行 /agy-tasks 就能继续，已保存的任务不会丢失。'}</p>
+          <button class="btn" onClick={() => void load()}>
+            <Icon n="rotate-ccw" s />
+            重试
+          </button>
+        </div>
+      )
+    if (phase !== 'ready') return null
+    if (live.length)
+      return (
+        <>
+          {view === 'board' && <Board list={list} f={f} sel={drawer} x={x} dragging={dragging} />}
+          {view === 'list' && <List list={list} f={f} x={x} />}
+          {view === 'timeline' && <Timeline list={list} week={week} setWeek={setWeek} x={x} />}
+          {inbox && <Inbox list={live.filter((t) => matches(t, { ...f, status: [] }))} x={x} />}
+        </>
+      )
+    if (!db.projects.length)
+      return (
+        <div class="welcome">
+          <Illustration />
+          <h2>先添加一个项目</h2>
+          <p>选择代码所在的文件夹，agy 会在里面执行任务。</p>
+          <button class="btn primary" onClick={() => openModal({ type: 'folder' })}>
+            <Icon n="folder-plus" s />
+            添加项目
+          </button>
+        </div>
+      )
+    return (
+      <div class="welcome">
+        <Illustration />
+        <h2>把第一件事交给 agy</h2>
+        <p>写下要完成什么、做到什么算完成，再选择项目。进度和需要你决定的事都会回到这里。</p>
+        <button class="btn primary" disabled={locked} onClick={() => openModal({ type: 'new' })}>
+          <Icon n="plus" s />
+          新建任务
+        </button>
+      </div>
+    )
+  }
+  const more = (
+    <button class="ib" data-k="more" aria-label="更多" aria-haspopup="menu" title="更多" onClick={(e) => setPop({ type: 'more', anchor: rectOf(e) })}>
+      <Icon n="ellipsis" />
+    </button>
+  )
+  const confirmType = modal && modal.type in CONFIRM ? (modal.type as ConfirmType) : null
+  return (
+    <div class={'ot' + width} ref={root}>
+      <main class="main">
+        <header class="top">
+          {usable ? (
+            <button class="scope" data-k="project" aria-haspopup="menu" aria-label={`当前项目：${pName}`} onClick={(e) => setPop({ type: 'project', anchor: rectOf(e) })}>
+              <h1 class="trunc">{pName}</h1>
+              <Icon n="chevron-down" s />
+            </button>
+          ) : (
+            <h1 class="trunc grow">{heading}</h1>
+          )}
+          {usable && tools()}
+          <div class="acts">
+            {more}
+            <button class="btn primary" disabled={locked && phase !== 'loading' && phase !== 'slow'} onClick={create}>
+              <Icon n="plus" s />
+              新建任务
+            </button>
+          </div>
+        </header>
+        {readOnly && (
+          <div class="warn strip">
+            <Icon n="info" s />
+            <span class="grow">数据来自更新版本的插件，当前只能查看</span>
+          </div>
+        )}
+        {phase === 'ready' && db.agy.problem && <Trouble busy={busy} onCheck={() => void act(async () => applyMeta(await api.request('refresh')))} />}
+        {body()}
+      </main>
+      {drawer === 'archive' && <Archive list={tasks.filter((o) => o.archivedAt)} x={x} />}
+      {dt && <Drawer key={dt.id} t={dt} d={detail?.id === dt.id ? detail : null} tab={tab} setTab={setTab} x={x} />}
+      {modal?.type === 'new' && <TaskForm key="new" init={modal.init} schedule={modal.schedule} x={x} />}
+      {t && modal?.type === 'edit' && <TaskForm key={t.id} t={t} init={modal.init} x={x} />}
+      {t && modal?.type === 'run' && <RunModal t={t} all={live} x={x} />}
+      {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
+      {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
+      {t && modal?.type === 'chat' && <ChatModal t={t} d={detail} x={x} />}
+      {modal?.type === 'about' && <About x={x} />}
+      {modal?.type === 'policy' && <Policy x={x} />}
+      {modal?.type === 'folder' && <FolderPicker api={api} x={x} />}
+      {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
+      {pop?.type === 'more' && <MorePop p={pop} theme={api.embedded ? undefined : theme} only={f.project[0]} all={live} onArchive={() => (setPop(null), setDrawer('archive'))} x={x} />}
+      {pop?.type === 'filter' && <FilterPop f={f} setF={setF} p={pop} x={x} />}
+      {pop?.type === 'quick' && <QuickPop p={pop} x={x} />}
+      {pt && pop?.type === 'menu' && <TaskMenu t={pt} p={pop} x={x} />}
+      {pt && pop?.type === 'priority' && <PrioPop key="prio" t={pt} p={pop} x={x} />}
+      {toast && (
+        <div class={'toast' + (toast.bad ? ' bad' : '')} role={toast.bad ? 'alert' : 'status'} key={toast.k}>
+          <Icon n={toast.bad ? 'circle-alert' : 'circle-check'} />
+          <span>{toast.text}</span>
+          {toast.undo && <button onClick={() => undo(toast.undo!)}>撤销</button>}
+        </div>
+      )}
+    </div>
+  )
+}
