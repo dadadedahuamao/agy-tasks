@@ -32,13 +32,12 @@ export const useTick = (on: boolean, ms = 1000) => {
 export const Icon = ({ n, s }: { n: string; s?: boolean }) => (
   <svg class={'i' + (s ? ' s' : '')} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS[n] ?? '' }} />
 )
-/** 三列任务，等你处理的那列最高 */
+/** 看板上的两列任务。和插件的 assets/logo.svg 是同一个图形 */
 export const Logo = () => (
   <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
-    <rect width="24" height="24" rx="7" fill="var(--mark)" />
-    <rect x="5" y="11.5" width="3.8" height="7" rx="1.4" fill="#fff" opacity=".42" />
-    <rect x="10.1" y="8.5" width="3.8" height="7" rx="1.4" fill="#fff" opacity=".72" />
-    <rect x="15.2" y="5" width="3.8" height="7" rx="1.4" fill="#f09a5c" />
+    <rect x=".5" y=".5" width="23" height="23" rx="7" fill="#d6e7ff" />
+    <rect x="4.6" y="5" width="6.6" height="14" rx="2.1" fill="#5a9bf8" />
+    <rect x="12.8" y="5" width="6.6" height="8.2" rx="2.1" fill="#ffb469" />
   </svg>
 )
 /** idle 用于没有任务的分组标题，避免看起来仍在执行 */
