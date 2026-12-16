@@ -9,7 +9,7 @@ import { type Api, db, env } from './env.ts'
 import { bindImages } from './images.tsx'
 import { ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { FolderPicker } from './folders.tsx'
-import { FilterPop, MorePop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
+import { FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
 import { Board, EMPTY, type Filter, Inbox, List, matches, Timeline } from './views.tsx'
 
 export type ModalState =
@@ -19,7 +19,7 @@ export type ModalState =
   | { type: 'run' | 'chat' | ConfirmType; id: string }
   | { type: 'policy' | 'about' | 'feedback' | 'folder' }
 export interface PopState {
-  type: 'project' | 'filter' | 'quick' | 'menu' | 'priority' | 'more' | 'help'
+  type: 'project' | 'filter' | 'quick' | 'menu' | 'priority' | 'help'
   anchor: Anchor
   id?: string
   inDrawer?: boolean
@@ -603,9 +603,10 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       </div>
     )
   }
-  const more = (
-    <button class="ib" data-k="more" aria-label="更多" aria-haspopup="menu" title="更多" onClick={(e) => setPop({ type: 'more', anchor: rectOf(e) })}>
-      <Icon n="ellipsis" />
+  const archive = (
+    <button class="btn ghost" data-k="archive" aria-label="归档" title="任务归档" onClick={() => (setPop(null), setDrawer('archive'))}>
+      <Icon n="archive" s />
+      <span class="tx">归档</span>
     </button>
   )
   const confirmType = modal && modal.type in CONFIRM ? (modal.type as ConfirmType) : null
@@ -636,7 +637,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           </div>
           {usable && tools()}
           <div class="acts">
-            {more}
+            {archive}
             <button class="btn primary" disabled={locked && phase !== 'loading' && phase !== 'slow'} onClick={create}>
               <Icon n="plus" s />
               新建任务
@@ -660,11 +661,10 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       {t && modal?.type === 'chat' && <ChatModal t={t} d={detail} x={x} />}
-      <Help openLink={api.openLink} x={x} modal={modal} pop={pop} say={say} />
+      <Help openLink={api.openLink} x={x} modal={modal} pop={pop} say={say} theme={api.embedded ? undefined : theme} />
       {modal?.type === 'policy' && <Policy x={x} />}
       {modal?.type === 'folder' && <FolderPicker api={api} x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
-      {pop?.type === 'more' && <MorePop p={pop} theme={api.embedded ? undefined : theme} only={f.project[0]} all={live} onArchive={() => (setPop(null), setDrawer('archive'))} x={x} />}
       {pop?.type === 'filter' && <FilterPop f={f} setF={setF} p={pop} x={x} />}
       {pop?.type === 'quick' && <QuickPop p={pop} x={x} />}
       {pt && pop?.type === 'menu' && <TaskMenu t={pt} p={pop} x={x} />}

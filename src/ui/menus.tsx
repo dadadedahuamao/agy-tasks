@@ -1,7 +1,7 @@
 // 筛选、快速新建与任务操作菜单
 import { useRef, useState } from 'preact/hooks'
 import type { TaskView } from '../shared/types.ts'
-import type { Actions, PopState, Theme } from './app.tsx'
+import type { Actions, PopState } from './app.tsx'
 import { Icon, MI, Pop, Prio, PRIORITIES, ProjectPicker, STATUS_IDS, STATUS } from './base.tsx'
 import { db, wsIn } from './env.ts'
 import { blank, type ConfirmType, inputOf } from './forms.tsx'
@@ -41,6 +41,7 @@ export function ProjectPop({ f, setF, p, all, x }: FilterProps & { all: TaskView
       <MI icon="folder-plus" onClick={() => x.modal({ type: 'folder' })}>
         添加项目
       </MI>
+      {f.project[0] && <DropProject id={f.project[0]} all={all} x={x} />}
     </Pop>
   )
 }
@@ -234,41 +235,14 @@ export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) 
     </Pop>
   )
 }
-const THEMES: [Theme, string, string][] = [['auto', 'monitor', '跟随系统'], ['light', 'sun', '浅色'], ['dark', 'moon', '深色']]
-export const MorePop = ({ p, theme, only, all, onArchive, x }: { p: PopState; theme?: Theme; only?: string; all: TaskView[]; onArchive: () => void; x: Actions }) => (
-  <Pop anchor={p.anchor} width={232} align="end" label="更多" onClose={x.closePop}>
-    {theme && (
-      <>
-        <div class="themes" role="radiogroup" aria-label="外观">
-          {THEMES.map(([id, icon, name]) => (
-            <button role="radio" aria-checked={theme === id} title={name} aria-label={name} onClick={() => x.theme(id)}>
-              <Icon n={icon} />
-            </button>
-          ))}
-        </div>
-        <div class="sep" />
-      </>
-    )}
-    <MI icon="archive" onClick={onArchive}>
-      任务归档
-    </MI>
-    <MI icon="settings-2" onClick={() => x.modal({ type: 'policy' })}>
-      归档设置
-    </MI>
-    {only && <DropProject id={only} all={all} x={x} />}
-  </Pop>
-)
 /** 看板只显示一个项目时，可以把它移出看板 */
 function DropProject({ id, all, x }: { id: string; all: TaskView[]; x: Actions }) {
   const o = db.projects.find((q) => q.id === id)
   if (!o) return null
   const busy = all.some((t) => t.projectId === id && (t.status === 'running' || t.run?.request))
   return (
-    <>
-      <div class="sep" />
-      <MI icon="x" disabled={busy} note={busy ? '还有没结束的任务，暂时不能移除' : '文件和任务都会保留'} onClick={() => x.dropProject(id)}>
-        从看板移除「{o.name}」
-      </MI>
-    </>
+    <MI icon="x" disabled={busy} note={busy ? '还有没结束的任务，暂时不能移除' : '文件和任务都会保留'} onClick={() => x.dropProject(id)}>
+      从看板移除「{o.name}」
+    </MI>
   )
 }

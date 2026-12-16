@@ -1,5 +1,5 @@
 import { useRef, useState } from 'preact/hooks'
-import type { Actions, ModalState, PopState } from './app.tsx'
+import type { Actions, ModalState, PopState, Theme } from './app.tsx'
 import { Icon, Modal, Pop } from './base.tsx'
 import { categories, issueDraft, newIssue, repository } from './feedback.ts'
 
@@ -47,16 +47,19 @@ const Plane = () => (
   </svg>
 )
 
+const THEMES: [Theme, string, string][] = [['auto', 'monitor', '跟随系统'], ['light', 'sun', '浅色'], ['dark', 'moon', '深色']]
+
 interface HelpProps {
   openLink?: (url:string) => Promise<boolean>
   x: Actions
   modal: ModalState | null
   pop: PopState | null
   say: (message: string) => void
+  theme?: Theme
 }
 
 // 仅在当前看板内存中保留草稿，切换页面、关闭弹窗时不丢失。
-export function Help({ openLink, x, modal, pop, say }: HelpProps) {
+export function Help({ openLink, x, modal, pop, say, theme }: HelpProps) {
   const [category, choose] = useState<typeof categories[number]>(categories[0])
   const [subject, setSubject] = useState('')
   const [detail, setDetail] = useState('')
@@ -103,6 +106,18 @@ export function Help({ openLink, x, modal, pop, say }: HelpProps) {
           <i><GitHub /></i><span>GitHub 仓库<small>dadadedahuamao/agy-tasks</small></span><Icon n="arrow-up-right" />
         </button>
       </div>
+      {theme && (
+        <>
+          <div class="sep" />
+          <div class="themes" role="radiogroup" aria-label="外观">
+            {THEMES.map(([id, icon, name]) => (
+              <button role="radio" aria-checked={theme === id} title={name} aria-label={name} onClick={() => x.theme(id)}>
+                <Icon n={icon} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </Pop>
   )
   if (modal?.type !== 'about' && modal?.type !== 'feedback') return null
