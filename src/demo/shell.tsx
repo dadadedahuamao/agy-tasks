@@ -19,11 +19,10 @@ export const Client = ({ side, children }: { side?: boolean; children: Component
       <Icon n="arrow-right" />
       <Icon n="search" />
       <span class="where">
-        {side ? <><span>商城前端</span> / 重构缓存模块</> : <><span>插件</span> / 任务看板</>}
+        {side ? <><span>商城前端</span> / 重构缓存模块</> : <><Logo />任务看板</>}
       </span>
       <i />
-      <Icon n="refresh-cw" s />
-      <Icon n="ellipsis-vertical" />
+      {side && <Icon n="ellipsis-vertical" />}
       {side && <Icon n="panel-right" />}
       <span class="sys">
         <svg viewBox="0 0 12 12"><path d="M1 6h10" /></svg>
@@ -36,8 +35,7 @@ export const Client = ({ side, children }: { side?: boolean; children: Component
         <p class={side ? '' : 'plain'}><Icon n="plus" />新建会话</p>
         <p><Icon n="clock" />自动化</p>
         <p><Icon n="layout-grid" />插件</p>
-        <p class={'sub' + (side ? '' : ' on')}><Logo />任务看板</p>
-        <p><Icon n="sliders-horizontal" />Powertools</p>
+        <p class={side ? '' : 'on'}><Logo />任务看板</p>
         <small>项目<Icon n="sliders-horizontal" s /></small>
         {PROJECTS.map((n, i) => (
           <>
@@ -88,7 +86,7 @@ export const Browser = ({ waits, children }: { waits: number; children: Componen
       <Icon n="refresh-cw" s />
       <span>
         <Icon n="info" s />
-        127.0.0.1:4173
+        127.0.0.1:4717
       </span>
     </div>
     <div class="bw-app">{children}</div>
@@ -111,7 +109,7 @@ export const Terminal = () => (
       <u>&gt; /agy-tasks</u>
       {'\n\n'}
       <em>●</em> agy-tasks_board · open{'\n'}
-      {'  '}看板已在浏览器中打开：http://127.0.0.1:4173{'\n'}
+      {'  '}看板已在浏览器中打开：http://127.0.0.1:4717{'\n'}
       {'  '}当前项目「商城前端」已加入看板。{'\n\n'}
       <em>●</em> 任务看板已经打开。2 项任务正在执行，3 项在等你处理。{'\n\n'}
       <i>────────────────────────────────────────────────────────────────────────</i>

@@ -2532,6 +2532,14 @@
 .ot.w-s .top .seg {
   margin-left: -6px;
 }
+/* 按最小宽度参与换行，筛选按钮才能留在同一行 */
+.ot.w-s .top .search {
+  flex: 1 1 96px;
+  min-width: 0;
+}
+.ot.w-s .top > span.grow {
+  display: none;
+}
 .ot.w-s .top::after {
   content: "";
   order: 1;
@@ -2543,10 +2551,6 @@
 }
 .ot.w-s .top > .btn {
   padding: 0 9px;
-}
-.ot.w-s .search {
-  flex: 0 1 170px;
-  min-width: 96px;
 }
 .ot.w-s .board {
   display: block;
