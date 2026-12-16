@@ -64,9 +64,10 @@ async function inside(version: string, emit: (event: string, v: unknown) => void
   const where = hello.hostCapabilities?.message ? 'side' : 'page'
   /** 在客户端旁边打开文件。整页时旁边没有位置，返回 false */
   const show = (uri: string) => host.ask('com.google.antigravity/toggle-aux-pane', { tabType: 'fileView', uri }, 5000).then((r) => !r?.isError, () => false)
-  return { call, where, show }
+  const openLink = (url: string) => host.ask('ui/open-link', { url }, 4000).then((r) => !r?.isError, () => false)
+  return { call, where, show, openLink }
 }
-const outside = (): { call: Call; where: string; show: (uri: string) => Promise<boolean> } => ({
+const outside = (): { openLink?: Api['openLink']; call: Call; where: string; show: (uri: string) => Promise<boolean> } => ({
   where: 'web',
   show: async () => false,
   call: async (method, params = {}) => {
@@ -88,7 +89,7 @@ export async function open(version: string): Promise<Api> {
     else if (event === 'focus') early.set(event, v)
   }
   const embedded = parent !== window
-  const { call, where, show } = embedded ? await inside(version, emit) : outside()
+  const { call, where, show, openLink } = embedded ? await inside(version, emit) : outside()
 
   /* 定时取回变化。页面隐藏时停下，重新显示时立刻补上 */
   let seq = 0
@@ -130,6 +131,7 @@ export async function open(version: string): Promise<Api> {
 
   return {
     embedded,
+    openLink,
     async request(name, input) {
       if (name === 'file.open') {
         const { uri } = await call(name, input)

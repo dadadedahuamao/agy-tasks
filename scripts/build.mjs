@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const at = (...p) => path.join(root, ...p)
 const { version } = JSON.parse(await readFile(at('package.json'), 'utf8'))
-const define = { APP_VERSION: JSON.stringify(version) }
+const logo = await readFile(at('plugins/agy-tasks/assets/logo.svg'))
+const define = { APP_LOGO: JSON.stringify('data:image/svg+xml;base64,' + logo.toString('base64')), APP_VERSION: JSON.stringify(version) }
 const icons = { name: 'icons', setup: (b) => b.onResolve({ filter: /^virtual:icons$/ }, () => ({ path: at('src/ui/icons.json') })) }
 
 /** 打成一个不依赖外部资源的页面：嵌在应用里时不能再加载其他文件 */
@@ -17,7 +18,8 @@ const page = async (entry, css) => {
     jsx: 'automatic', jsxImportSource: 'preact', plugins: [icons], define, legalComments: 'none', logLevel: 'warning'
   })
   const style = (await Promise.all(css.map((f) => readFile(at(f), 'utf8')))).join('\n')
-  const min = await build({ stdin: { contents: style, loader: 'css' }, write: false, minify: true, charset: 'utf8', target: 'chrome120', logLevel: 'warning' })
+  const font = await readFile(at('src/ui/geist.woff2'))
+  const min = await build({ stdin: { contents: style.replace('__GEIST_FONT__', 'data:font/woff2;base64,' + font.toString('base64')), loader: 'css' }, write: false, minify: true, charset: 'utf8', target: 'chrome120', logLevel: 'warning' })
   const safe = js.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
   return `<!doctype html>
 <html lang="zh-CN">
@@ -47,7 +49,7 @@ if (process.argv.includes('--prototype')) {
     entryPoints: [at('src/service/server.ts'), at('src/service/daemon.ts')], outdir: out, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm',
     target: 'node20', charset: 'utf8', define, legalComments: 'none', logLevel: 'warning'
   })
-  const licenses = [['Preact (MIT)', 'node_modules/preact/LICENSE'], ['Lucide (ISC)', 'src/ui/LICENSE-lucide.txt']]
+  const licenses = [['Geist (OFL)', 'src/ui/LICENSE-geist.txt'], ['Preact (MIT)', 'node_modules/preact/LICENSE'], ['Lucide (ISC)', 'src/ui/LICENSE-lucide.txt']]
   const texts = await Promise.all(licenses.map(async ([name, file]) => `${name}\n\n${(await readFile(at(file), 'utf8')).trim()}\n`))
   await writeFile(path.join(out, 'LICENSES.txt'), texts.join('\n---\n\n'))
 }

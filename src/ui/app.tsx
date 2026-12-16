@@ -1,3 +1,4 @@
+import { Help } from './help.tsx'
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Decision, Folder, Meta, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
@@ -6,7 +7,7 @@ import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
 import { type Api, db, env } from './env.ts'
 import { bindImages } from './images.tsx'
-import { About, ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
+import { ChatModal, Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { FolderPicker } from './folders.tsx'
 import { FilterPop, MorePop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
 import { Board, EMPTY, type Filter, Inbox, List, matches, Timeline } from './views.tsx'
@@ -16,9 +17,9 @@ export type ModalState =
   | { type: 'edit'; id: string; init?: Partial<Draft> }
   | { type: 'reject'; id: string; text?: string }
   | { type: 'run' | 'chat' | ConfirmType; id: string }
-  | { type: 'policy' | 'about' | 'folder' }
+  | { type: 'policy' | 'about' | 'feedback' | 'folder' }
 export interface PopState {
-  type: 'project' | 'filter' | 'quick' | 'menu' | 'priority' | 'more'
+  type: 'project' | 'filter' | 'quick' | 'menu' | 'priority' | 'more' | 'help'
   anchor: Anchor
   id?: string
   inDrawer?: boolean
@@ -524,7 +525,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const scoped = live.filter((t) => !f.project.length || f.project.includes(t.projectId))
   const asking = scoped.filter((t) => t.status === 'pending').length
   const usable = phase === 'ready' && live.length > 0
-  const heading = phase === 'loading' ? '' : phase === 'slow' ? '正在读取任务' : broken ? '后台未连接' : '任务看板'
+  const heading = phase === 'slow' ? '正在读取任务' : broken ? '后台未连接' : ''
   // 页面标题带上待处理的数量，切到别的标签页也能看到
   useEffect(() => {
     if (!api.embedded) document.title = (waits.length ? `(${waits.length}) ` : '') + '任务看板'
@@ -612,14 +613,27 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     <div class={'ot' + width} ref={root}>
       <main class="main">
         <header class="top">
-          {usable ? (
-            <button class="scope" data-k="project" aria-haspopup="menu" aria-label={`当前项目：${pName}`} onClick={(e) => setPop({ type: 'project', anchor: rectOf(e) })}>
-              <h1 class="trunc">{pName}</h1>
-              <Icon n="chevron-down" s />
-            </button>
-          ) : (
-            <h1 class="trunc grow">{heading}</h1>
-          )}
+          <div class="board-heading" data-k="help">
+            <div class="ttl">
+              <h1>任务看板</h1>
+              <button class="help-trigger" aria-label="更多选项" aria-haspopup="menu" aria-expanded={pop?.type === 'help'}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    e.currentTarget.click()
+                  }
+                }}
+                onClick={(e) => setPop({ type: 'help', anchor: e.currentTarget.closest('.board-heading')!.getBoundingClientRect() })}>
+                <Icon n="chevron-down" />
+              </button>
+            </div>
+            {usable ? (
+              <button class="scope" data-k="project" aria-haspopup="menu" aria-label={`当前项目：${pName}`} onClick={(e) => setPop({ type: 'project', anchor: rectOf(e) })}>
+                <span class="trunc">{pName}</span>
+                <Icon n="chevron-down" s />
+              </button>
+            ) : heading && <span class="dim">{heading}</span>}
+          </div>
           {usable && tools()}
           <div class="acts">
             {more}
@@ -646,7 +660,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       {t && modal?.type === 'chat' && <ChatModal t={t} d={detail} x={x} />}
-      {modal?.type === 'about' && <About x={x} />}
+      <Help openLink={api.openLink} x={x} modal={modal} pop={pop} say={say} />
       {modal?.type === 'policy' && <Policy x={x} />}
       {modal?.type === 'folder' && <FolderPicker api={api} x={x} />}
       {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}

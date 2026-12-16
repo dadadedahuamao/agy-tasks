@@ -6,6 +6,7 @@ export interface Api {
   on(event: string, handler: (payload: any) => void): () => void
   /** 看板嵌在 Antigravity 应用里，主题由应用决定 */
   embedded?: boolean
+  openLink?: (url: string) => Promise<boolean>
 }
 /** 演示模式会替换时间并冻结刷新，用于逐屏比对 */
 export const env = { now: () => Date.now(), frozen: false }

@@ -899,116 +899,6 @@
   overflow-wrap: anywhere;
 }
 
-/* 关于：客户端输入框上的波纹放大后铺开 */
-.ot .modal.about {
-  position: relative;
-}
-.ot .modal.about .m-h {
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  right: 0;
-  padding: 12px 12px 0 0;
-}
-.ot .modal.about .m-h h2 {
-  display: none;
-}
-.ot .modal.about .m-b {
-  padding: 0;
-}
-.ot .cover {
-  position: relative;
-  height: 212px;
-  overflow: hidden;
-  background: var(--well);
-}
-.ot .cover .name {
-  position: absolute;
-  left: 28px;
-  top: 34px;
-}
-.ot .cover b {
-  display: block;
-  font-size: 30px;
-  line-height: 40px;
-  font-weight: 400;
-}
-.ot .cover .name span {
-  display: block;
-  margin-top: 2px;
-  color: var(--ink-3);
-  font: 12px/18px var(--mono);
-}
-.ot .cover svg {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.ot .cover .f {
-  fill: var(--wave);
-}
-.ot .cover .f.b {
-  opacity: 0.45;
-}
-.ot .cover .l {
-  fill: none;
-  stroke: var(--wave-line);
-  stroke-width: 1.2;
-}
-.ot .cover circle {
-  fill: var(--wave-line);
-  animation: ot-mote 3.6s ease-in-out infinite alternate;
-}
-.ot .cover circle:nth-of-type(3n) {
-  animation-duration: 5s;
-}
-.ot .cover circle:nth-of-type(3n + 1) {
-  animation-duration: 4.3s;
-}
-@keyframes ot-mote {
-  from {
-    transform: translateY(3px);
-  }
-  to {
-    transform: translateY(-7px);
-    opacity: 0.25;
-  }
-}
-.ot .about-b {
-  padding: 22px 28px 22px;
-}
-.ot .about-b > p {
-  font-size: 14px;
-  line-height: 1.75;
-}
-.ot .facts {
-  display: grid;
-  grid-template-columns: auto auto auto;
-  justify-content: space-between;
-  gap: 14px 20px;
-  margin: 20px 0 22px;
-}
-.ot .facts dt {
-  color: var(--ink-3);
-  font-size: 12px;
-}
-.ot .facts dd {
-  margin: 3px 0 0;
-}
-.ot .copy {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 16px;
-  padding-top: 15px;
-  border-top: 1px solid var(--line);
-  color: var(--ink-3);
-  font-size: 12px;
-}
-
 /* 脉搏点、活动频率、优先级、分支 */
 .ot .pulse {
   width: 6px;
@@ -2761,3 +2651,161 @@
   -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.12));
   mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.12));
 }
+
+/* 看板选项与居中反馈弹窗，颜色跟随宿主主题 */
+.ot .top .ttl { gap: 4px; }
+.ot .help-trigger {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-2);
+  border-radius: 7px;
+}
+.ot .help-trigger svg { transition: transform .18s; }
+.ot .help-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
+.ot .help-trigger:hover { color: var(--ink); }
+.ot .help-trigger:focus-visible { outline: none; color: var(--ink); }
+.ot .help-trigger:focus-visible svg { stroke-width: 2.5; }
+@media (forced-colors: active) {
+  .ot .help-trigger:focus-visible { color: Highlight; }
+}
+.ot .pop:has(.help-menu) {
+  max-width: calc(100% - 16px);
+  padding: 7px;
+  border-radius: 19px;
+}
+.ot .help-menu .mi {
+  padding: 11px 10px;
+  gap: 12px;
+  line-height: 1.45;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ot .help-menu .mi:is(:hover,:focus-visible) { background: var(--run-soft); }
+.ot .help-menu small { display: block; font-size: 12px; font-weight: 400; margin-top: 3px; color: var(--ink-2); overflow-wrap: anywhere; }
+.ot .help-menu i { width: 36px; height: 36px; flex: none; display: grid; place-items: center; }
+.ot .help-menu i img { width: 36px; }
+.ot .help-menu i svg { width: 29px; height: 29px; }
+.ot .help-menu i .help-plane { width: 48px; height: 40px; margin: -4px 0 0 -8px; }
+.ot .help-menu .mi > svg { margin-left: auto; width: 15px; }
+.ot .layer:has(.modal.help) .scrim { background: rgb(24 30 43 / 23%); backdrop-filter: blur(3px); }
+.ot .modal.help {
+  --pad: clamp(16px, 5vw, 28px);
+  border-radius: 22px;
+  font-size: 14px;
+  line-height: 1.6;
+  container-type: inline-size;
+}
+.ot .help .m-h { padding: 0 var(--pad); border-bottom: 1px solid var(--line); }
+.ot .help .m-h h2 { display: none; }
+.ot .help .m-h .ib { margin-right: -7px; }
+.ot .help-tabs { display: flex; gap: 25px; flex: 1; }
+.ot .help-tabs button { height: 62px; color: var(--ink-2); border-bottom: 2px solid transparent; }
+.ot .help-tabs button[aria-pressed=true] { color: var(--ink); border-color: currentColor; font-weight: 600; }
+.ot .help .m-b { padding: 0; }
+.ot .help-hero {
+  position: relative;
+  isolation: isolate;
+  text-align: center;
+  padding: 38px 0 20px;
+  background: linear-gradient(var(--run-soft), transparent 84%);
+}
+.ot .help-waves { position: absolute; inset: 0; width: 100%; height: 186px; z-index: -1; }
+.ot .help-hero img { display: block; width: 84px; margin: 0 auto 14px; transform: rotate(-5deg); filter: drop-shadow(0 9px 11px #22295f33); }
+.ot .help h2 { font-weight: 650; font-size: 25px; line-height: 1.4; letter-spacing: -.5px; }
+.ot .help-hero button { display: inline-flex; align-items: center; gap: 7px; margin: 4px auto 12px; color: var(--ink-2); font-size: 13px; padding: 3px 7px; border-radius: 7px; }
+.ot .help-hero button:hover { background: var(--hover); }
+.ot .help-hero p { color: var(--ink-2); line-height: 1.85; }
+.ot .help-about dl {
+  margin: 0 var(--pad);
+  padding: 15px 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 3.2;
+}
+.ot .help-about dt { display: flex; gap: 10px; align-items: center; color: var(--ink-2); }
+.ot .help-about dd { text-align: right; margin: 0; font-weight: 500; }
+.ot .help footer { display: flex; gap: 12px; }
+.ot .help-about footer { margin: 16px var(--pad); }
+.ot .help footer .btn { height: 43px; border-radius: 9px; font-size: 14px; justify-content: center; }
+.ot .help footer .btn:not(.primary) { border: 1px solid var(--line-2); }
+.ot .help-about footer .btn, .ot .help footer .primary { flex: 1; }
+.ot .help footer svg { width: 17px; height: 17px; flex: none; }
+.ot .help-about > small, .ot .help-form > small { display: block; text-align: center; color: var(--ink-3); padding: 2px 0 18px; font-size: 12px; }
+.ot .help-form { padding: 0 var(--pad); }
+.ot .help-intro { position: relative; padding: 22px 0 20px; }
+.ot .help-intro h2 { font-size: 22px; margin-bottom: 5px; }
+.ot .help-intro p { font-size: 13px; color: var(--ink-2); }
+.ot .help-intro svg { width: 103px; height: 72px; position: absolute; right: -6px; top: 14px; }
+.ot .help-categories { display: flex; background: var(--hover); border-radius: 12px; gap: 3px; padding: 4px; }
+.ot .help-categories button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 2px;
+  border-radius: 9px;
+  color: var(--ink-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ot .help-categories button[aria-pressed=true] { color: var(--run); background: var(--raised); box-shadow: var(--sh-1); }
+.ot .help-sheet, .ot .help-preview pre {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-2);
+  margin: 20px 0 0;
+  border-radius: 14px;
+  padding: 0 17px;
+  min-height: clamp(185px,29vh,290px);
+}
+.ot .help-sheet:focus-within { border-color: var(--run); box-shadow: 0 0 0 3px var(--run-soft); }
+.ot .help-sheet :is(input,textarea) { width: 100%; outline: none; border: none; background: none; padding: 15px 0; }
+.ot .help-sheet input { font-size: 17px; font-weight: 600; border-bottom: 1px solid var(--line); }
+.ot .help-sheet textarea { resize: none; flex: 1; line-height: 1.8; }
+.ot .help-sheet small, .ot .help-form label { display: flex; align-items: center; gap: 8px; }
+.ot .help-sheet small { padding: 10px 0; font-size: 12px; color: var(--ink-3); }
+.ot .help-sheet span { margin-left: auto; }
+.ot .help-form label { margin: 19px 0; font-size: 13px; cursor: pointer; }
+.ot .help-form label span { color: var(--ink-2); }
+.ot .help-form input[role=switch] { appearance: none; margin: 0 0 0 auto; width: 32px; height: 19px; border-radius: 12px; background: var(--line-2); padding: 3px; cursor: pointer; }
+.ot .help-form input[role=switch]:checked { background: #5367ce; }
+.ot .help-form input[role=switch]::before { content: ''; display: block; width: 13px; height: 13px; border-radius: 50%; background: white; transition: transform .2s; box-shadow: 0 1px 3px #0002; }
+.ot .help-form input[role=switch]:checked::before { transform: translateX(13px); }
+.ot .help-form footer { border-top: 1px solid var(--line); padding: 20px 0 13px; }
+.ot .help-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; padding: 16px; margin: 8px 0; background: var(--hover); user-select: text; max-height: 40vh; overflow: auto; }
+.ot .help-preview { margin-bottom: 14px; }
+@container (max-width: 410px) {
+  .ot .help footer { gap: 6px; flex-wrap: wrap; }
+  .ot .help footer .btn { font-size: 13px; padding: 0 6px; }
+  .ot .help-intro svg { width: 62px; height: 46px; top: 6px; }
+  .ot .help-categories button { gap: 3px; }
+}
+@container (max-width: 335px) {
+  .ot .help-categories svg, .ot .help footer svg { display: none; }
+}
+
+.ot .top .ttl {display:flex; align-items:center}
+.ot .top h1 {font-size:22px; line-height:30px; font-weight:600; letter-spacing:.01em}
+
+.ot .help-tabs button {font-size:14px}
+.ot .help-menu .mi {height:auto;text-align:left}
+.ot .help-menu .mi>svg.i{color:var(--ink-3)}
+.ot .modal.help,.ot .pop:has(.help-menu),.ot .board-heading {
+ font-family:"Geist Tasks","PingFang SC","HarmonyOS Sans SC","MiSans","Microsoft YaHei UI","Microsoft YaHei","Segoe UI",sans-serif;
+}
+html:not(.dark) .ot:not(.dark) :is(.modal.help,.pop:has(.help-menu)) {
+ --ink-2:#52525b;--primary:#18181b;--run:#3355d1;--run-soft:#eef2fd;--line:rgba(15,23,42,.075);--line-2:rgba(15,23,42,.13);
+}
+
+.ot .board-heading { min-width: 122px; max-width: min(230px, 24%); margin-right: 10px; }
+.ot .board-heading .scope { max-width: calc(100% + 8px); height: 23px; color: var(--ink-3); }
+.ot .board-heading .scope svg { flex: none; }
+.ot .top .acts { margin-left: auto; }
+.ot.w-s .board-heading { max-width: calc(100% - 162px); margin-right: 0; }
+@font-face { font-family: "Geist Tasks"; src: url(__GEIST_FONT__) format("woff2"); font-weight: 100 900; font-display: block; }

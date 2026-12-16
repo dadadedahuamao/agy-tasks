@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Check as Criterion, Folder, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { type Anchor, Icon, Modal, ModelMark, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, type Option, wave } from './base.tsx'
+import { type Anchor, Icon, Modal, ModelMark, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, type Option } from './base.tsx'
 import { Answer, Talk } from './drawer.tsx'
 import { FolderPicker } from './folders.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
@@ -646,53 +646,3 @@ export function Policy({ x }: { x: Actions }) {
 /** 构建时从 package.json 写入 */
 declare const APP_VERSION: string
 export const VERSION = APP_VERSION
-const ABOUT = [
-  ['开发者', '程小虎'],
-  ['运行环境', 'Antigravity'],
-  ['任务数据', '保存在本机']
-]
-/** 关于页的波纹，形状和卡片上沿的一致 */
-const Swell = () => {
-  const shape = (v: number[], base: number, k: number) => wave([...v.slice(0, 1), ...v, ...v.slice(-1)], 200).slice(20, 181).map((h, i) => `${i * 3} ${(base - h * k).toFixed(1)}`).join('L')
-  const back = shape([3, 5, 2, 6, 8, 4, 7, 9, 5, 8], 178, 6)
-  const front = shape([1, 2, 5, 3, 6, 3, 4, 7, 5, 3], 196, 5)
-  const motes: [number, number, number][] = [[262, 92, 1.6], [300, 60, 1.1], [338, 104, 1.3], [366, 74, 2], [392, 46, 1], [418, 96, 1.5], [448, 68, 1.2], [226, 122, 1.1], [180, 136, 1.4]]
-  return (
-    <svg viewBox="0 0 480 212" preserveAspectRatio="none" aria-hidden="true">
-      <path class="f b" d={`M0 212L${back}L480 212Z`} />
-      <path class="f" d={`M0 212L${front}L480 212Z`} />
-      <path class="l" d={`M${front}`} />
-      {motes.map(([cx, cy, r]) => (
-        <circle cx={cx} cy={cy} r={r} />
-      ))}
-    </svg>
-  )
-}
-export function About({ x }: { x: Actions }) {
-  return (
-    <Modal title="关于任务看板" cls="about" width={480} onClose={x.closeModal}>
-      <div class="cover">
-        <Swell />
-        <div class="name">
-          <b>任务看板</b>
-          <span>v{VERSION}</span>
-        </div>
-      </div>
-      <div class="about-b">
-        <p>把多个项目的任务交给 agy 执行，在一块看板上查看进度、处理提问并验收结果。</p>
-        <dl class="facts">
-          {ABOUT.map(([k, v]) => (
-            <div key={k}>
-              <dt>{k}</dt>
-              <dd>{v}</dd>
-            </div>
-          ))}
-        </dl>
-        <div class="copy">
-          <span>版权所有 © 2026 程小虎</span>
-          <span>保留所有权利</span>
-        </div>
-      </div>
-    </Modal>
-  )
-}

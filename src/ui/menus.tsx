@@ -255,9 +255,6 @@ export const MorePop = ({ p, theme, only, all, onArchive, x }: { p: PopState; th
     <MI icon="settings-2" onClick={() => x.modal({ type: 'policy' })}>
       归档设置
     </MI>
-    <MI icon="info" onClick={() => x.modal({ type: 'about' })}>
-      关于任务看板
-    </MI>
     {only && <DropProject id={only} all={all} x={x} />}
   </Pop>
 )
