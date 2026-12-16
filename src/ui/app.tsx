@@ -12,7 +12,7 @@ import { FilterPop, MorePop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './m
 import { Board, EMPTY, type Filter, Inbox, List, matches, Timeline } from './views.tsx'
 
 export type ModalState =
-  | { type: 'new'; init?: Partial<Draft>; schedule?: boolean }
+  | { type: 'new'; init?: Partial<Draft>; schedule?: boolean; browse?: boolean }
   | { type: 'edit'; id: string; init?: Partial<Draft> }
   | { type: 'reject'; id: string; text?: string }
   | { type: 'run' | 'chat' | ConfirmType; id: string }
@@ -63,6 +63,8 @@ export interface Actions {
   thread(t: TaskView): void
   /** 用默认程序打开任务改动过的文件 */
   file(t: TaskView, path: string): void
+  /** 把文件夹加到看板，返回它的项目编号。没有成功时为空 */
+  addFolder(f: Folder): Promise<string | undefined>
   addProject(f: Folder): void
   dropProject(id: string): void
   theme(v: Theme): void
@@ -236,6 +238,16 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   useEffect(() => {
     if (creating && restored.current) void load(true)
   }, [creating])
+  const choosing = phase === 'ready' && (creating || modal?.type === 'folder')
+  const readFolders = () =>
+    void api.request('folder.recent').then((l: Folder[]) => {
+      db.folders = l
+      repaint((n) => n + 1)
+    }, () => {})
+  // 打开看板时先读一次，选择时就不用等
+  useEffect(() => {
+    if (phase === 'ready') readFolders()
+  }, [phase, choosing])
   // 时间文案每 30 秒刷新一次；标签页重新可见时补齐期间的变化
   useEffect(() => {
     if (env.frozen) return
@@ -247,7 +259,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       document.removeEventListener('visibilitychange', back)
     }
   }, [])
-  const noProject = phase === 'ready' && !db.projects.length && !tasks.length
   useEffect(() => {
     if (env.frozen || api.embedded) return
     const media = matchMedia('(prefers-color-scheme: dark)')
@@ -269,7 +280,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       const u = ui.current!
       let m = u.modal
       // 只还原含有输入内容的弹窗
-      if (m?.type === 'new' || m?.type === 'edit') m = { ...m, init: (draft.current as Draft) ?? m.init }
+      if (m?.type === 'new' || m?.type === 'edit') m = { ...m, browse: undefined, init: (draft.current as Draft) ?? m.init } as ModalState
       else if (m?.type === 'reject') m = { ...m, text: (draft.current as string) ?? m.text }
       else m = null
       void api.request('ui.save', { ...u, modal: m }).catch(() => {})
@@ -403,10 +414,18 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     },
     file: (t, path) => void act(() => api.request('file.open', { id: t.id, path })),
     theme: setTheme,
-    addProject: (o) =>
-      void act(async () => {
+    addFolder: async (o) => {
+      let added: string | undefined
+      await act(async () => {
         const { id, ...meta } = await api.request('project.add', { path: o.path })
         applyMeta(meta)
+        added = id
+      })
+      return added
+    },
+    addProject: (o) =>
+      void x.addFolder(o).then((id) => {
+        if (!id) return
         openModal(null)
         const p = db.projects.find((q) => q.id === id)
         if (p) db.prefer = { ...db.prefer, workspaceId: db.workspaces.find((w) => w.projectId === p.id)?.id }
@@ -458,7 +477,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   }, [])
   const width = ([[1080, ' w-m'], [800, ' w-s'], [540, ' w-xs']] as const).map(([w, name]) => (width0 && width0 < w ? name : '')).join('')
   const broken = phase === 'broken'
-  const locked = noProject || phase !== 'ready' || readOnly || !db.projects.length
+  const locked = phase !== 'ready' || readOnly
   /** 还在载入时先记下，载入完立刻打开 */
   const wanted = useRef(false)
   const create = () => {
@@ -571,18 +590,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           {inbox && <Inbox list={live.filter((t) => matches(t, { ...f, status: [] }))} x={x} />}
         </>
       )
-    if (!db.projects.length)
-      return (
-        <div class="welcome">
-          <Illustration />
-          <h2>先添加一个项目</h2>
-          <p>选择代码所在的文件夹，agy 会在里面执行任务。</p>
-          <button class="btn primary" onClick={() => openModal({ type: 'folder' })}>
-            <Icon n="folder-plus" s />
-            添加项目
-          </button>
-        </div>
-      )
     return (
       <div class="welcome">
         <Illustration />
@@ -633,8 +640,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       </main>
       {drawer === 'archive' && <Archive list={tasks.filter((o) => o.archivedAt)} x={x} />}
       {dt && <Drawer key={dt.id} t={dt} d={detail?.id === dt.id ? detail : null} tab={tab} setTab={setTab} x={x} />}
-      {modal?.type === 'new' && <TaskForm key="new" init={modal.init} schedule={modal.schedule} x={x} />}
-      {t && modal?.type === 'edit' && <TaskForm key={t.id} t={t} init={modal.init} x={x} />}
+      {modal?.type === 'new' && <TaskForm key="new" api={api} init={modal.init} schedule={modal.schedule} browse={modal.browse} x={x} />}
+      {t && modal?.type === 'edit' && <TaskForm key={t.id} api={api} t={t} init={modal.init} x={x} />}
       {t && modal?.type === 'run' && <RunModal t={t} all={live} x={x} />}
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}

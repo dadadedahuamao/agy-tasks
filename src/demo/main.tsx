@@ -22,9 +22,9 @@ const SCENES: [string, string][] = [
   ['14', '执行中'], ['15', '执行中的会话'], ['16', '授权请求'], ['17', '在会话里授权'], ['18', 'agy 提问'], ['19', '等你确认'], ['20', '交付待验收'],
   ['21', '退回修改'], ['22', '执行失败'], ['23', '已完成'], ['24', '未开始详情'], ['25', '任务说明'], ['26', '文件变更'], ['27', '任务菜单'],
   ['28', '筛选'], ['29', '搜索任务'], ['30', '编辑任务'], ['31', '设置排期'], ['32', '归档'], ['33', '归档设置'], ['34', '恢复任务'], ['35', '停止执行'],
-  ['36', '删除任务'], ['37', '删除工作树'], ['38', '操作提示'], ['39', '还没有任务'], ['40', '还没有项目'], ['41', '后台未连接'], ['42', 'agy 未登录'],
+  ['36', '删除任务'], ['37', '删除工作树'], ['38', '操作提示'], ['39', '还没有任务'], ['40', '第一次新建任务'], ['41', '后台未连接'], ['42', 'agy 未登录'],
   ['43', '看图片'], ['44', '关于'], ['45', '逐个处理'], ['46', '全部处理完'], ['47', '在终端里继续'], ['48', '修改优先级'], ['49', '没有任务等你处理'], ['50', '更多菜单'],
-  ['51', '添加项目'], ['52', '浏览文件夹'], ['53', '只看一个项目'], ['54', '移除项目'], ['55', '在会话旁边打开'], ['56', '从命令行打开'], ['57', '命令行打开的网页']
+  ['51', '添加项目'], ['52', '浏览文件夹'], ['53', '只看一个项目'], ['54', '移除项目'], ['55', '在会话旁边打开'], ['56', '从命令行打开'], ['57', '命令行打开的网页'], ['58', '在表单里选文件夹']
 ]
 
 let tasks: Task[] = ['39', '40', '41'].includes(scene) ? [] : structuredClone(seeds)
@@ -143,9 +143,12 @@ const calls: Record<string, (v: any) => unknown> = {
   'folder.recent': () => recents,
   'folder.list': (v) => folders(v.path),
   'project.add': ({ path }) => {
-    const name = path.split('\\').at(-1)!
-    projects.push({ id: name, name, dir: name, git: true, path })
-    places.push({ id: path, projectId: name, name: '项目目录', branch: 'main', path })
+    const name = path.split('\\').filter(Boolean).at(-1)!
+    const old = places.find((w) => w.path === path)
+    if (old) return { projects, workspaces: places, id: old.projectId }
+    const git = folders(path).git
+    projects.push({ id: name, name, dir: name, git, path })
+    places.push({ id: path, projectId: name, name, branch: git ? 'main' : '', path })
     return { projects, workspaces: places, id: name }
   },
   'project.remove': ({ id }) => {
@@ -174,8 +177,8 @@ function play(c: Stage) {
   const later = (fn: () => void, ms = 60) => setTimeout(fn, ms)
   const both = (id: string, modal: Parameters<Stage['setModal']>[0]) => (c.setDrawer(id), c.setModal(modal))
   const tabOf = (tab: 'desc' | 'files') => (c.setDrawer('t28'), c.setTab(tab))
-  const choose = (label: string) => {
-    c.setModal({ type: 'new', init: draft })
+  const choose = (label: string, init: object = draft) => {
+    c.setModal({ type: 'new', init })
     later(() => c.root.querySelector<HTMLElement>(`.modal [aria-label=${label}]`)!.click())
   }
   const mark = (id: string, p: Partial<Task>, r: Partial<Run>, e: FeedItem) => {
@@ -258,6 +261,11 @@ function play(c: Stage) {
     '36': () => c.setModal({ type: 'delete', id: 't34' }),
     '37': () => both('t32', { type: 'tidy', id: 't32' }),
     '38': () => c.x.accept(view(need('t30'))),
+    '40': () => choose('项目', {}),
+    '58': () => {
+      choose('项目')
+      later(() => c.root.querySelector<HTMLElement>('.pfoot')!.click(), 120)
+    },
     '43': () => {
       tabOf('desc')
       later(() => c.root.querySelector<HTMLElement>('.drawer .pic button')!.click())

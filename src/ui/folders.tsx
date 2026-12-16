@@ -1,10 +1,10 @@
-// 添加项目：从 agy 用过的目录里选，或者浏览本机文件夹
+// 选择文件夹：从 agy 用过的目录里选，或者浏览本机。新建任务和添加项目共用
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Folder, FolderList } from '../shared/types.ts'
 import { ago } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { Icon, Modal } from './base.tsx'
-import { type Api, env } from './env.ts'
+import { type Api, db, defaultProject, env, otherFolders } from './env.ts'
 
 /** 盘符和各级目录，点击可以直接跳回 */
 const crumbs = (path: string) => {
@@ -22,29 +22,37 @@ const shownFrom = (l: { name: string }[]) => {
   }
   return Math.min(i, Math.max(0, l.length - 1))
 }
-export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
-  const [recent, setRecent] = useState<Folder[] | null>(null)
+/** 从最近用的项目旁边开始找，多数项目放在一起 */
+const nearby = () => db.projects.find((p) => p.id === defaultProject())?.path?.replace(/[\\/][^\\/]+[\\/]?$/, '') || undefined
+
+/** 传入 onPick 时用来给任务选项目，否则把文件夹加到看板 */
+export function FolderPicker({ api, x, onPick, onClose = x.closeModal }: { api: Api; x: Actions; onPick?: (f: Folder) => void; onClose?: () => void }) {
+  const recent = otherFolders()
+  const pick = onPick ?? x.addProject
+  const verb = onPick ? '选择' : '添加'
   const [dir, setDir] = useState<FolderList | null>(null)
   const [text, setText] = useState('')
   const [bad, setBad] = useState('')
   const box = useRef<HTMLDivElement>(null)
-  const browse = async (path?: string) => {
+  const browse = async (path?: string, first = false) => {
     try {
       const d: FolderList = await api.request('folder.list', { path })
       setDir(d)
-      setText(d.path)
+      setText(first ? '' : d.path)
       setBad('')
       if (box.current) box.current.scrollTop = 0
     } catch (e) {
+      if (first && path) return browse(undefined, true)
       setBad((e as Error).message || '打不开这个文件夹')
     }
   }
+  // 没有可选的记录时直接显示磁盘，不留空白
   useEffect(() => {
-    api.request('folder.recent').then(setRecent, () => setRecent([]))
+    if (onPick || !recent.length) void browse(nearby(), true)
   }, [])
   const row = (f: Folder, open: boolean) => (
     <li key={f.path}>
-      <button class="go" title={f.path} onClick={() => (open ? void browse(f.path) : !f.added && x.addProject(f))} disabled={!open && f.added}>
+      <button class="go" title={f.path} onClick={() => (open ? void browse(f.path) : pick(f))}>
         <Icon n={f.git ? 'folder-git' : 'folder'} />
         <span class="grow">
           <b class="trunc">{f.name}</b>
@@ -53,12 +61,12 @@ export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
         {f.at && <span class="dim num">{ago(f.at, env.now())}</span>}
         {open && !f.git && <Icon n="chevron-right" s />}
       </button>
-      {f.added ? (
+      {f.added && !onPick ? (
         <span class="dim">已添加</span>
       ) : (
         (f.git || !open) && (
-          <button class="btn sm" disabled={x.busy} onClick={() => x.addProject(f)}>
-            添加
+          <button class="btn sm" disabled={x.busy} onClick={() => pick(f)}>
+            {verb}
           </button>
         )
       )}
@@ -67,20 +75,22 @@ export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
   const last = dir && crumbs(dir.path).at(-1)
   const foot = dir && (
     <>
-      <button class="btn ghost" onClick={() => (setDir(null), setText(''), setBad(''))}>
-        <Icon n="clock" s />
-        最近用过
-      </button>
+      {recent.length > 0 && (
+        <button class="btn ghost" onClick={() => (setDir(null), setText(''), setBad(''))}>
+          <Icon n="clock" s />
+          最近用过
+        </button>
+      )}
       <span class="grow" />
       {last && (
-        <button class="btn primary" disabled={x.busy || dir.added} onClick={() => x.addProject({ name: last.name, path: dir.path, git: !!dir.git })}>
-          {dir.added ? '已经添加' : `添加「${last.name}」`}
+        <button class="btn primary" disabled={x.busy || (dir.added && !onPick)} onClick={() => pick({ name: last.name, path: dir.path, git: !!dir.git })}>
+          {dir.added && !onPick ? '已经添加' : `${verb}「${last.name}」`}
         </button>
       )}
     </>
   )
   return (
-    <Modal title="添加项目" width={560} cls="folders" onClose={x.closeModal} foot={foot}>
+    <Modal title={onPick ? '选择项目文件夹' : '添加项目'} width={560} cls="folders" onClose={onClose} foot={foot}>
       <form
         class={'inp path' + (bad ? ' bad' : '')}
         onSubmit={(e) => {
@@ -121,6 +131,8 @@ export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
             {!dir.list.length && <p class="dim none">这个文件夹里没有子文件夹</p>}
           </div>
         </>
+      ) : !recent.length ? (
+        <div class="flist" />
       ) : (
         <>
           <div class="sec-h">
@@ -130,9 +142,7 @@ export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
             </button>
           </div>
           <div class="flist">
-            <ul>{recent?.map((f) => row(f, false))}</ul>
-            {!recent && <p class="dim none">正在读取…</p>}
-            {recent && !recent.length && <p class="dim none">还没有记录。可以浏览文件夹，或者粘贴路径。</p>}
+            <ul>{recent.map((f) => row(f, false))}</ul>
           </div>
         </>
       )}

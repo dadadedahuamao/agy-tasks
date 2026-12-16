@@ -90,8 +90,14 @@ export function FilterPop({ f, setF, p, x }: FilterProps) {
 export function QuickPop({ p, x }: { p: PopState; x: Actions }) {
   const [v, set] = useState(blank)
   const [bad, setBad] = useState(false)
+  const [lost, setLost] = useState(false)
   const ref = useRef<HTMLInputElement>(null)
+  const choose = (id: string) => {
+    setLost(false)
+    set((o) => ({ ...o, projectId: id, workspaceId: wsIn(id) }))
+  }
   const go = () => {
+    if (v.title.trim() && !v.projectId) return setLost(true)
     if (v.title.trim()) return x.save({ ...v, title: v.title.trim() })
     setBad(true)
     ref.current!.focus()
@@ -113,7 +119,16 @@ export function QuickPop({ p, x }: { p: PopState; x: Actions }) {
           onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && go()}
         />
         <div style={{ margin: '8px 0 12px' }}>
-          <ProjectPicker value={v.projectId} onChange={(id) => set({ ...v, projectId: id, workspaceId: wsIn(id) })} />
+          <ProjectPicker
+            value={v.projectId}
+            bad={lost}
+            onChange={choose}
+            onFolder={async (f) => {
+              const id = await x.addFolder(f)
+              if (id) choose(id)
+            }}
+            onBrowse={() => x.modal({ type: 'new', init: v, browse: true })}
+          />
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button class="btn ghost" style={{ padding: '0 8px' }} onClick={() => x.modal({ type: 'new', init: v })}>

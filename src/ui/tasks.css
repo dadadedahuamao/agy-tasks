@@ -2728,6 +2728,27 @@
   font-size: 12px;
 }
 
+/* 固定在项目列表底部，不随列表滚动 */
+.ot .pfoot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 15px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.ot .pfoot:hover {
+  background: var(--hover);
+}
+.ot .pfoot svg.i {
+  color: var(--ink-3);
+}
+.ot button.pick.bad {
+  box-shadow: 0 0 0 1px var(--danger), 0 0 0 4px var(--danger-soft);
+}
+
 .ot .plist.more {
   -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.12));
   mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.12));

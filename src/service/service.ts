@@ -66,6 +66,7 @@ interface Live {
 const UNDO_FOR = 30e3
 const AGY_FOR = 30 * 6e4
 const FILES_FOR = 8e3
+const SEEN_FOR = 6e4
 /** 终端里的会话多久没有新内容，就当作这一轮已经结束 */
 const QUIET = 25e3
 /** 两次读取同一个会话的最短间隔 */
@@ -104,6 +105,10 @@ export class Service {
   /** 从终端同步会话时，上次读取的时间 */
   private peeked = new Map<string, number>()
   private looking = false
+  /** 最近在 agy 里用过的文件夹。读取要启动 agy，所以先记着 */
+  private seen?: { path: string; at: number }[]
+  private seenAt = 0
+  private seeing?: Promise<void>
 
   constructor(d: Deps) {
     this.d = d
@@ -242,6 +247,7 @@ export class Service {
       if (old !== id) this.store.first = { model: model?.currentValue, effort: pick(s, 'thought_level')?.currentValue }
       this.agy = { ready: true, models, auto, ...this.store.first }
       this.store.saveMeta()
+      await this.readSeen(link).catch(() => {})
     } catch (e) {
       const gone = textOf(e) === MISSING
       const out = signedOut(e)
@@ -301,25 +307,38 @@ export class Service {
   }
   /** 最近在 agy 里工作过的文件夹 */
   async recent(): Promise<Folder[]> {
+    // 正在读取模型时，结果会一起拿到
+    if (!this.seen) await this.loading
+    if (!this.seen || this.now() - this.seenAt > SEEN_FOR) {
+      this.seeing ??= this.lookSeen().finally(() => (this.seeing = undefined))
+      // 有上次的结果就先用着，这次读到的下次打开时生效
+      if (!this.seen) await this.seeing
+    }
+    const list = await Promise.all((this.seen ?? []).map(async ({ path: p, at }) => ((await isDir(p)) ? { name: path.basename(p) || p, path: p, git: await isRepo(p), at, added: this.added(p) || undefined } : null)))
+    return list.filter((x) => !!x).slice(0, 20)
+  }
+  private async lookSeen() {
     let link: Link | undefined
     try {
       link = await this.d.connect(this.d.dir)
-      const { sessions } = await link.call('session/list', {}, 15e3)
-      const seen = new Map<string, number>()
-      for (const s of sessions as Any[]) {
-        const dir = s.cwd && (String(s.cwd).startsWith('file:') ? toPath(s.cwd) : path.resolve(String(s.cwd).replace(/^\/(?=[a-z]:)/i, '')))
-        if (!dir || within(dir, this.d.dir) || within(os.homedir(), dir)) continue
-        const key = [...seen.keys()].find((k) => norm(k) === norm(dir)) ?? dir
-        seen.set(key, Math.max(seen.get(key) ?? 0, Date.parse(s.updatedAt) || 0))
-      }
-      const list = await Promise.all([...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(async ([p, at]) => ((await isDir(p)) ? { name: path.basename(p) || p, path: p, git: await isRepo(p), at, added: this.added(p) || undefined } : null)))
-      return list.filter((x) => !!x).slice(0, 20)
+      await this.readSeen(link)
     } catch (e) {
       this.log('读取最近的文件夹失败：' + textOf(e))
-      return []
     } finally {
       void link?.close()
     }
+  }
+  private async readSeen(link: Link) {
+    const { sessions } = await link.call('session/list', {}, 15e3)
+    const seen = new Map<string, number>()
+    for (const s of sessions as Any[]) {
+      const dir = s.cwd && (String(s.cwd).startsWith('file:') ? toPath(s.cwd) : path.resolve(String(s.cwd).replace(/^\/(?=[a-z]:)/i, '')))
+      if (!dir || within(dir, this.d.dir) || within(os.homedir(), dir)) continue
+      const key = [...seen.keys()].find((k) => norm(k) === norm(dir)) ?? dir
+      seen.set(key, Math.max(seen.get(key) ?? 0, Date.parse(s.updatedAt) || 0))
+    }
+    this.seen = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([path, at]) => ({ path, at }))
+    this.seenAt = this.now()
   }
   meta(): Meta {
     return { projects: this.projects, workspaces: this.workspaces, agy: this.agy, settings: this.store.settings }

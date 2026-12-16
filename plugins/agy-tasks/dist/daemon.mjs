@@ -714,6 +714,7 @@ var UserError = class extends Error {
 var UNDO_FOR = 3e4;
 var AGY_FOR = 30 * 6e4;
 var FILES_FOR = 8e3;
+var SEEN_FOR = 6e4;
 var QUIET = 25e3;
 var PEEK_GAP = 8e3;
 var MODE = { ask: "default", edit: "accept-edits", auto: "auto", full: "default" };
@@ -747,6 +748,10 @@ var Service = class {
   /** 从终端同步会话时，上次读取的时间 */
   peeked = /* @__PURE__ */ new Map();
   looking = false;
+  /** 最近在 agy 里用过的文件夹。读取要启动 agy，所以先记着 */
+  seen;
+  seenAt = 0;
+  seeing;
   constructor(d) {
     this.d = d;
     this.now = d.now ?? Date.now;
@@ -878,6 +883,8 @@ var Service = class {
       if (old !== id) this.store.first = { model: model?.currentValue, effort: pick(s2, "thought_level")?.currentValue };
       this.agy = { ready: true, models, auto, ...this.store.first };
       this.store.saveMeta();
+      await this.readSeen(link).catch(() => {
+      });
     } catch (e) {
       const gone = textOf(e) === MISSING;
       const out = signedOut(e);
@@ -938,25 +945,36 @@ var Service = class {
   }
   /** 最近在 agy 里工作过的文件夹 */
   async recent() {
+    if (!this.seen) await this.loading;
+    if (!this.seen || this.now() - this.seenAt > SEEN_FOR) {
+      this.seeing ??= this.lookSeen().finally(() => this.seeing = void 0);
+      if (!this.seen) await this.seeing;
+    }
+    const list2 = await Promise.all((this.seen ?? []).map(async ({ path: p, at }) => await isDir(p) ? { name: path6.basename(p) || p, path: p, git: await isRepo(p), at, added: this.added(p) || void 0 } : null));
+    return list2.filter((x) => !!x).slice(0, 20);
+  }
+  async lookSeen() {
     let link;
     try {
       link = await this.d.connect(this.d.dir);
-      const { sessions } = await link.call("session/list", {}, 15e3);
-      const seen = /* @__PURE__ */ new Map();
-      for (const s2 of sessions) {
-        const dir2 = s2.cwd && (String(s2.cwd).startsWith("file:") ? toPath(s2.cwd) : path6.resolve(String(s2.cwd).replace(/^\/(?=[a-z]:)/i, "")));
-        if (!dir2 || within(dir2, this.d.dir) || within(os4.homedir(), dir2)) continue;
-        const key = [...seen.keys()].find((k) => norm(k) === norm(dir2)) ?? dir2;
-        seen.set(key, Math.max(seen.get(key) ?? 0, Date.parse(s2.updatedAt) || 0));
-      }
-      const list2 = await Promise.all([...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(async ([p, at]) => await isDir(p) ? { name: path6.basename(p) || p, path: p, git: await isRepo(p), at, added: this.added(p) || void 0 } : null));
-      return list2.filter((x) => !!x).slice(0, 20);
+      await this.readSeen(link);
     } catch (e) {
       this.log("读取最近的文件夹失败：" + textOf(e));
-      return [];
     } finally {
       void link?.close();
     }
+  }
+  async readSeen(link) {
+    const { sessions } = await link.call("session/list", {}, 15e3);
+    const seen = /* @__PURE__ */ new Map();
+    for (const s2 of sessions) {
+      const dir2 = s2.cwd && (String(s2.cwd).startsWith("file:") ? toPath(s2.cwd) : path6.resolve(String(s2.cwd).replace(/^\/(?=[a-z]:)/i, "")));
+      if (!dir2 || within(dir2, this.d.dir) || within(os4.homedir(), dir2)) continue;
+      const key = [...seen.keys()].find((k) => norm(k) === norm(dir2)) ?? dir2;
+      seen.set(key, Math.max(seen.get(key) ?? 0, Date.parse(s2.updatedAt) || 0));
+    }
+    this.seen = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([path10, at]) => ({ path: path10, at }));
+    this.seenAt = this.now();
   }
   meta() {
     return { projects: this.projects, workspaces: this.workspaces, agy: this.agy, settings: this.store.settings };

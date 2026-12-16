@@ -3,9 +3,9 @@ import type { ComponentChildren, JSX, RefObject } from 'preact'
 import { createPortal } from 'preact/compat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import ICONS from 'virtual:icons'
-import type { FeedKind, Priority, Project, Reason, Status as S } from '../shared/types.ts'
+import type { FeedKind, Folder, Priority, Project, Reason, Status as S } from '../shared/types.ts'
 import { clock, findProjects } from '../shared/util.ts'
-import { db, env } from './env.ts'
+import { db, env, otherFolders } from './env.ts'
 
 export const STATUS: Record<S, string> = { todo: '未开始', running: '进行中', pending: '待处理', done: '已完成' }
 export const STATUS_IDS = Object.keys(STATUS) as S[]
@@ -265,7 +265,7 @@ export const rectOf = (e: { currentTarget: EventTarget | null }): Anchor => (e.c
 
 export interface Option<T> { id: T; name: string; icon?: string; mark?: ComponentChildren; sub?: string; note?: string; disabled?: boolean }
 /** 表单内的下拉选择 */
-export function Picker<T extends string | number>({ value, options, onChange, label, disabled, width = 0, align }: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; disabled?: boolean; width?: number; align?: 'end' }) {
+export function Picker<T extends string | number>({ value, options, onChange, label, disabled, width = 0, align, hint = '请选择' }: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; disabled?: boolean; width?: number; align?: 'end'; hint?: string }) {
   const [a, setA] = useState<Anchor | null>(null)
   const cur = options.find((o) => o.id === value)
   return (
@@ -278,7 +278,7 @@ export function Picker<T extends string | number>({ value, options, onChange, la
             <span class="trunc">{cur.name}</span>
           </>
         ) : (
-          <span class="dim">请选择</span>
+          <span class="dim">{hint}</span>
         )}
         <Icon n="chevron-down" s />
       </button>
@@ -322,7 +322,13 @@ const Found = ({ s, k }: { s: string; k: string }) => {
     </>
   )
 }
-function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor; value: string; list: Project[]; onPick: (id: string) => void; onClose: () => void }) {
+interface FolderProps {
+  /** 选了一个还没有加到看板的文件夹 */
+  onFolder: (f: Folder) => void
+  /** 去磁盘上找 */
+  onBrowse: () => void
+}
+function ProjectList({ anchor, value, list, onPick, onFolder, onBrowse, onClose }: FolderProps & { anchor: Anchor; value: string; list: Project[]; onPick: (id: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -332,7 +338,10 @@ function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor;
   const [pos, setPos] = useState<JSX.CSSProperties>({ opacity: 0 })
   const k = q.trim().toLowerCase()
   const recent = list.length > LIMIT && !k ? db.recent.flatMap((id) => list.find((p) => p.id === id) ?? []).slice(0, 3) : []
-  const rows = [...recent, ...(k ? findProjects(list, k) : list).filter((p) => !recent.includes(p))]
+  const known = [...recent, ...(k ? findProjects(list, k) : list).filter((p) => !recent.includes(p))]
+  const others = otherFolders().filter((f) => !k || f.path.toLowerCase().includes(k)).slice(0, k ? 20 : 5)
+  const rows: (Project | Folder)[] = [...known, ...others]
+  const take = (o: Project | Folder) => ('id' in o ? onPick(o.id) : onFolder(o))
   useSurface(ref, onClose)
   // 始终贴着选择框展开，不遮住它。朝上展开时高度固定，输入时搜索框才不会移动
   useLayoutEffect(() => {
@@ -350,8 +359,9 @@ function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor;
     })
   }, [])
   const measure = () => {
-    const b = box.current!
-    setMore(b.scrollTop + b.clientHeight < b.scrollHeight - 4)
+    // 选中后列表已经移除，滚动事件可能晚一步到
+    const b = box.current
+    if (b) setMore(b.scrollTop + b.clientHeight < b.scrollHeight - 4)
   }
   useLayoutEffect(measure, [q, pos])
   const search = (s: string) => {
@@ -370,19 +380,23 @@ function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor;
       box.current!.querySelectorAll('.mi')[i]!.scrollIntoView({ block: 'nearest' })
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      if (rows[at]) onPick(rows[at].id)
+      if (rows[at]) take(rows[at])
     } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) input.current!.focus()
   }
-  const row = (p: Project, i: number) => (
-    <button key={p.id} id={'proj-' + i} type="button" class={'mi' + (i === at ? ' on' : '')} role="option" aria-selected={p.id === value} tabIndex={-1} onMouseMove={() => i !== at && setAt(i)} onClick={() => onPick(p.id)}>
+  const row = (p: Project | Folder, i: number) => {
+    const on = 'id' in p && p.id === value
+    const dir = 'id' in p ? p.dir : p.path
+    return (
+    <button key={'id' in p ? p.id : 'dir:' + p.path} id={'proj-' + i} type="button" class={'mi' + (i === at ? ' on' : '')} role="option" aria-selected={on} title={p.path} tabIndex={-1} onMouseMove={() => i !== at && setAt(i)} onClick={() => take(p)}>
       <Icon n="folder" />
       <span class="nm">
         <Found s={p.name} k={k} />
       </span>
-      <span class="dir trunc">{p.dir && p.dir !== p.name && <Found s={p.dir} k={p.name.toLowerCase().includes(k) ? '' : k} />}</span>
-      <span class="tick">{p.id === value && <Icon n="check" s />}</span>
+      <span class="dir trunc">{dir && dir !== p.name && <Found s={dir} k={p.name.toLowerCase().includes(k) ? '' : k} />}</span>
+      <span class="tick">{on && <Icon n="check" s />}</span>
     </button>
-  )
+    )
+  }
   const active = at < 0 ? undefined : 'proj-' + at
   return (
     <div class="layer" style={{ zIndex: 30 }}>
@@ -412,31 +426,37 @@ function ProjectList({ anchor, value, list, onPick, onClose }: { anchor: Anchor;
           {recent.length > 0 && <div class="mh">最近使用</div>}
           {recent.map(row)}
           {recent.length > 0 && <div class="mh">全部项目</div>}
-          {rows.slice(recent.length).map((p, i) => row(p, i + recent.length))}
+          {known.slice(recent.length).map((p, i) => row(p, i + recent.length))}
+          {others.length > 0 && <div class="mh">最近在 agy 里用过</div>}
+          {others.map((f, i) => row(f, i + known.length))}
           {!rows.length && (
             <div class="pnone">
-              没有找到「{q.trim()}」<span>可以换个关键词，或先添加这个项目</span>
+              没有找到「{q.trim()}」<span>可以换个关键词，或者选择其他文件夹</span>
             </div>
           )}
         </div>
+        <button type="button" class="pfoot" onClick={onBrowse}>
+          <Icon n="folder-plus" />
+          选择其他文件夹
+        </button>
       </div>
     </div>
   )
 }
-/** 选择项目，可按名称或文件夹名搜索 */
-export function ProjectPicker({ value, onChange, list = db.projects, disabled }: { value: string; onChange: (id: string) => void; list?: Project[]; disabled?: boolean }) {
+/** 选择项目，可按名称或文件夹名搜索。列表里没有的，直接选它的文件夹 */
+export function ProjectPicker({ value, onChange, onFolder, onBrowse, list = db.projects, disabled, bad }: FolderProps & { value: string; onChange: (id: string) => void; list?: Project[]; disabled?: boolean; bad?: boolean }) {
   const [a, setA] = useState<Anchor | null>(null)
   const cur = list.find((p) => p.id === value)
   return (
     <>
-      <button type="button" class="pick" disabled={disabled} aria-haspopup="dialog" aria-expanded={!!a} aria-label="项目" onClick={(e) => setA(rectOf(e))}>
+      <button type="button" class={'pick' + (bad ? ' bad' : '')} data-k="pick-project" disabled={disabled} aria-haspopup="dialog" aria-expanded={!!a} aria-label="项目" aria-invalid={bad} onClick={(e) => (list.length || otherFolders().length ? setA(rectOf(e)) : onBrowse())}>
         {cur ? (
           <>
             <Icon n="folder" s />
             <span class="trunc">{cur.name}</span>
           </>
         ) : (
-          <span class="dim">请选择</span>
+          <span class="dim">选择项目文件夹</span>
         )}
         <Icon n="chevron-down" s />
       </button>
@@ -450,6 +470,14 @@ export function ProjectPicker({ value, onChange, list = db.projects, disabled }:
             onPick={(id) => {
               setA(null)
               onChange(id)
+            }}
+            onFolder={(f) => {
+              setA(null)
+              onFolder(f)
+            }}
+            onBrowse={() => {
+              setA(null)
+              onBrowse()
             }}
           />
         </Portal>

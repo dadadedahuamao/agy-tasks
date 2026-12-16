@@ -1,13 +1,14 @@
 // 任务表单与对话框
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { Check as Criterion, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
+import type { Check as Criterion, Folder, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { type Anchor, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, type Option, wave } from './base.tsx'
 import { Answer, Talk } from './drawer.tsx'
+import { FolderPicker } from './folders.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
-import { ACCESS, accessIds, db, defaultModel, defaultProject, defaultWorks, effortName, env, modelLabel, modelOf, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
+import { ACCESS, accessIds, type Api, db, defaultModel, defaultProject, defaultWorks, effortName, env, modelLabel, modelOf, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
 /** 表单内容，line 是还没有按回车确认的验收标准 */
 export type Draft = TaskInput & { line?: Criterion }
@@ -125,18 +126,23 @@ const AcceptRow = ({ c, busy, last, onText, onFiles, onDrop, onEnter, onRemove }
   </li>
 )
 
-export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partial<Draft>; schedule?: boolean; x: Actions }) {
+export function TaskForm({ api, t, init, schedule, browse = false, x }: { api: Api; t?: TaskView; init?: Partial<Draft>; schedule?: boolean; browse?: boolean; x: Actions }) {
   const edit = !!t
   const [v, set] = useState(() => {
     const d: Draft = { ...(t ? inputOf(t) : blank()), ...init }
+    // 暂存期间项目可能已经从看板移除
+    if (!t && !db.projects.some((p) => p.id === d.projectId)) d.projectId = d.workspaceId = ''
     return { ...d, accept: d.accept.map(line), line: line(d.line) }
   })
   /** 各处正在处理的图片张数 */
   const [busy, setBusy] = useState<Record<string, number>>({})
   const [bad, setBad] = useState(false)
+  const [lost, setLost] = useState(false)
+  const [browsing, setBrowsing] = useState(browse)
   const [cal, setCal] = useState<Anchor | null>(null)
   const title = useRef<HTMLInputElement>(null)
   const desc = useRef<HTMLTextAreaElement>(null)
+  const place0 = useRef<HTMLDivElement>(null)
   const calBtn = useRef<HTMLButtonElement>(null)
   const up = (p: Partial<typeof v>) => set((o) => ({ ...o, ...p }))
   /** 修改一条验收标准。图片处理期间这一条可能已经从输入行移进列表，所以按编号找 */
@@ -168,17 +174,27 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
   }, [])
   // 离开看板时页面会被销毁，表单内容随时交给后台暂存
   useEffect(() => x.draft(v), [v])
+  const choose = (id: string) => {
+    setLost(false)
+    up({ projectId: id, workspaceId: wsIn(id) })
+  }
+  const take = async (f: Folder) => {
+    const id = await x.addFolder(f)
+    if (!id) return
+    choose(id)
+    setBrowsing(false)
+  }
   const locked = edit && t.status !== 'todo'
   const git = db.projects.find((p) => p.id === v.projectId)?.git ?? true
   const waiting = x.busy || Object.values(busy).some(Boolean)
   const withLine = () => (v.line.text.trim() || v.line.images?.length ? [...v.accept, v.line] : v.accept)
   const descPics = (v.images?.length ?? 0) + (busy.desc ?? 0)
   const submit = (run: boolean) => {
-    if (!v.title.trim()) {
-      setBad(true)
-      title.current!.focus()
-      return
-    }
+    const unnamed = !v.title.trim()
+    setBad(unnamed)
+    setLost(!v.projectId)
+    if (unnamed) return title.current!.focus()
+    if (!v.projectId) return place0.current!.querySelector('button')!.focus()
     const { line: _, ...rest } = v
     x.save({ ...rest, title: v.title.trim(), accept: withLine().map(({ k: _, ...c }) => c), worktree: v.worktree && git, run })
   }
@@ -220,6 +236,7 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
   if (v.model && !modelOf(v.model)) models.push({ id: v.model, name: v.model, sub: '当前账号不可用' })
   const efforts: Option<string>[] = [{ id: '', name: '跟随模型默认', sub: model && effortName(model.effort) }, ...(model?.efforts ?? ['low', 'medium', 'high']).map((id) => ({ id, name: effortName(id) }))]
   return (
+    <>
     <Modal
       title={edit ? '编辑任务' : '新建任务'}
       width={600}
@@ -279,15 +296,21 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
         </div>
       </div>
       <div class="g2">
-        <div class="fld">
+        <div class="fld" ref={place0}>
           <span class="lb">项目</span>
-          <ProjectPicker disabled={locked} value={v.projectId} onChange={(id) => up({ projectId: id, workspaceId: wsIn(id) })} list={projects} />
+          <ProjectPicker disabled={locked || x.busy} bad={lost} value={v.projectId} onChange={choose} onFolder={(f) => void take(f)} onBrowse={() => setBrowsing(true)} list={projects} />
+          {lost && (
+            <p class="err" role="alert">
+              请选择项目
+            </p>
+          )}
         </div>
         <div class="fld">
           <span class="lb">执行位置</span>
           <Picker
             label="执行位置"
-            disabled={locked}
+            disabled={locked || !v.projectId}
+            hint={v.projectId ? undefined : '选好项目后可以设置'}
             value={place}
             onChange={(id) => up({ worktree: id.startsWith('new:'), workspaceId: id.slice(id.indexOf(':') + 1) })}
             options={places}
@@ -371,6 +394,8 @@ export function TaskForm({ t, init, schedule, x }: { t?: TaskView; init?: Partia
         </Portal>
       )}
     </Modal>
+    {browsing && <FolderPicker api={api} x={x} onPick={(f) => void take(f)} onClose={() => setBrowsing(false)} />}
+    </>
   )
 }
 

@@ -1,5 +1,5 @@
 // 界面运行环境：时间、数据通道，以及按任务查询项目、目录和模型
-import type { Access, Meta, Prefer, TaskView, Workspace } from '../shared/types.ts'
+import type { Access, Folder, Meta, Prefer, TaskView, Workspace } from '../shared/types.ts'
 
 export interface Api {
   request(name: string, input?: unknown): Promise<any>
@@ -10,8 +10,8 @@ export interface Api {
 /** 演示模式会替换时间并冻结刷新，用于逐屏比对 */
 export const env = { now: () => Date.now(), frozen: false }
 
-/** recent 是最近用过的项目编号 */
-export const db: Meta & { prefer: Prefer; recent: string[] } = { projects: [], workspaces: [], agy: { ready: true, models: [] }, settings: { autoArchiveDays: 7 }, prefer: {}, recent: [] }
+/** recent 是最近用过的项目编号，folders 是最近在 agy 里用过的文件夹 */
+export const db: Meta & { prefer: Prefer; recent: string[]; folders: Folder[] } = { projects: [], workspaces: [], agy: { ready: true, models: [] }, settings: { autoArchiveDays: 7 }, prefer: {}, recent: [], folders: [] }
 
 export const projectName = (t: TaskView) => db.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName
 export const wsOf = (t: TaskView) => db.workspaces.find((w) => w.id === t.workspaceId)
@@ -25,6 +25,9 @@ export const wsIn = (projectId: string) => {
 }
 export const wsLabel = (w: Workspace) => (w.branch ? `${w.name} · ${w.branch}` : w.name)
 export const defaultProject = () => db.workspaces.find((w) => w.id === db.prefer.workspaceId)?.projectId ?? db.projects[0]?.id ?? ''
+
+/** agy 里用过、还没有加到看板的文件夹 */
+export const otherFolders = () => db.folders.filter((f) => !db.workspaces.some((w) => w.path.toLowerCase() === f.path.toLowerCase()))
 
 /* ---------- 模型与权限 ---------- */
 const EFFORT: Record<string, string> = { none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极高' }

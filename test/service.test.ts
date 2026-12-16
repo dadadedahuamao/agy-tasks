@@ -35,12 +35,22 @@ test('添加、移除项目，包含客户端里已有的', async () => {
 })
 
 test('最近用过的文件夹', async () => {
-  const { s, world, go } = await setup()
+  const { s, world, go, sent, clock } = await setup()
   const other = repo()
   await go('x')
   world.threads.set('o', { id: 'o', cwd: other, turns: [], at: 5 })
   world.threads.set('p', { id: 'p', cwd: path.join(other, 'none'), turns: [], at: 6 })
-  assert.deepEqual((await s.recent()).map((f) => [f.path, f.git, !!f.added]), [[world.root, true, true], [other, true, false]])
+  clock.t += 120e3
+  // 先给出上次的结果，同时在后台更新
+  assert.deepEqual(await s.recent(), [])
+  await until(async () => (await s.recent()).length)
+  const list = async () => (await s.recent()).map((f) => [f.path, f.git, !!f.added])
+  assert.deepEqual(await list(), [[world.root, true, true], [other, true, false]])
+  const n = sent('session/list').length
+  assert.equal((await list()).length, 2)
+  assert.equal(sent('session/list').length, n, '短时间内不重复启动 agy')
+  await s.addProject(other)
+  assert.deepEqual((await list())[1], [other, true, true], '加到看板后立即反映')
 })
 
 test('没有登录时说明原因，不能执行，登录后恢复', async () => {
