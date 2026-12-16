@@ -50,7 +50,7 @@ export const spark = (calls: [number, number][], now: number) => {
   return Array.from({ length: 12 }, (_, i) => by.get(m - 11 + i) ?? 0)
 }
 /** 去掉常见的 Markdown 标记，用于简短展示 */
-export const plain = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^#+\s+/gm, '').replace(/\*\*|`/g, '')
+export const plain = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^(#+|[-*+])\s+/gm, '').replace(/\*\*|`/g, '')
 
 /** 最近创建过任务的项目，新的在前 */
 export const recentProjects = (tasks: { projectId: string; createdAt: number }[]) => [

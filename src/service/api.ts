@@ -60,7 +60,16 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
       return null
     },
     'settings.save': (p) => s.saveSettings(p.autoArchiveDays),
-    'task.save': (p) => s.save(p as TaskInput),
+    'task.save': async ({ where: at, ...p }) => {
+      const r = await s.save(p as TaskInput)
+      // 保存后页面可能马上关闭，来不及报告弹窗已经收起。不清掉的话，再打开时会把同一个任务又填一遍
+      const ui = s.ui[where({ where: at })] as { modal?: unknown } | undefined
+      if (ui?.modal) {
+        ui.modal = null
+        saveUi(s.ui)
+      }
+      return r
+    },
     'task.patch': (p) => s.patch(p.id, p),
     'task.run': (p) => s.run(p.id, p.mode === 'new' ? 'new' : 'here'),
     'task.stop': (p) => s.stop(p.id),

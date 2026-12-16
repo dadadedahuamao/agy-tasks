@@ -1,5 +1,6 @@
 // 插件入口：把看板页面和工具提供给 agy，实际工作交给后台
 import { appendFile, readFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { READS } from '../shared/methods.ts'
@@ -8,6 +9,8 @@ import { daemonScript, lines, Wire } from './wire.ts'
 
 const dist = path.dirname(fileURLToPath(import.meta.url))
 const wire = new Wire(dataDir(), daemonScript(dist), APP_VERSION)
+// 启动时的工作目录是插件自己的安装目录。Windows 不能移动正在使用的目录，不离开就无法升级和卸载
+process.chdir(os.homedir())
 const BOARD = 'ui://agy-tasks/board.html'
 const PAGE = 'text/html;profile=mcp-app'
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']

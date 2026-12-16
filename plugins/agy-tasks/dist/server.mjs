@@ -1,5 +1,6 @@
 // src/service/server.ts
 import { appendFile, readFile as readFile2 } from "node:fs/promises";
+import os2 from "node:os";
 import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-var dataDir = () => process.env.AGY_TASKS_HOME || path.join(os.homedir(), ".agy-tasks");
+var dataDir = () => path.resolve(process.env.AGY_TASKS_HOME || path.join(os.homedir(), ".agy-tasks"));
 var socketPath = (dir) => {
   const id = createHash("sha256").update(path.resolve(dir).toLowerCase()).digest("hex").slice(0, 16);
   return process.platform === "win32" ? `\\\\.\\pipe\\agy-tasks-${id}` : path.join(os.tmpdir(), `agy-tasks-${id}.sock`);
@@ -173,6 +174,7 @@ var daemonScript = (dist2) => path2.join(dist2, "daemon.mjs");
 // src/service/server.ts
 var dist = path3.dirname(fileURLToPath(import.meta.url));
 var wire = new Wire(dataDir(), daemonScript(dist), "0.1.0");
+process.chdir(os2.homedir());
 var BOARD = "ui://agy-tasks/board.html";
 var PAGE = "text/html;profile=mcp-app";
 var VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];

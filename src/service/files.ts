@@ -9,7 +9,7 @@ import type { KV } from './store.ts'
  * 任务、图片和工作树都放在这里，卸载或升级插件时不受影响。
  * 不放在 ~/.gemini 里：那是 agy 的受保护目录，在里面改文件每次都要确认
  */
-export const dataDir = () => process.env.AGY_TASKS_HOME || path.join(os.homedir(), '.agy-tasks')
+export const dataDir = () => path.resolve(process.env.AGY_TASKS_HOME || path.join(os.homedir(), '.agy-tasks'))
 /** 每个数据目录对应一个后台，用它的路径区分 */
 export const socketPath = (dir: string) => {
   const id = createHash('sha256').update(path.resolve(dir).toLowerCase()).digest('hex').slice(0, 16)

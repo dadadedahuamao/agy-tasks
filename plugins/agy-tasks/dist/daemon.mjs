@@ -16,7 +16,7 @@ import path7 from "node:path";
 // src/shared/util.ts
 var DAY = 864e5;
 var code = (t) => "T-" + String(t.no).padStart(3, "0");
-var plain = (s2) => s2.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^#+\s+/gm, "").replace(/\*\*|`/g, "");
+var plain = (s2) => s2.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^(#+|[-*+])\s+/gm, "").replace(/\*\*|`/g, "");
 var findProjects = (list2, q) => {
   const k = q.trim().toLowerCase();
   const rank = (p) => {
@@ -1696,7 +1696,15 @@ function makeApi(s2, feed2, saveUi = () => {
       return null;
     },
     "settings.save": (p) => s2.saveSettings(p.autoArchiveDays),
-    "task.save": (p) => s2.save(p),
+    "task.save": async ({ where: at, ...p }) => {
+      const r = await s2.save(p);
+      const ui = s2.ui[where({ where: at })];
+      if (ui?.modal) {
+        ui.modal = null;
+        saveUi(s2.ui);
+      }
+      return r;
+    },
     "task.patch": (p) => s2.patch(p.id, p),
     "task.run": (p) => s2.run(p.id, p.mode === "new" ? "new" : "here"),
     "task.stop": (p) => s2.stop(p.id),
@@ -1772,7 +1780,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir as mkdir3, readdir as readdir3, readFile as readFile4, rename, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
 import os5 from "node:os";
 import path8 from "node:path";
-var dataDir = () => process.env.AGY_TASKS_HOME || path8.join(os5.homedir(), ".agy-tasks");
+var dataDir = () => path8.resolve(process.env.AGY_TASKS_HOME || path8.join(os5.homedir(), ".agy-tasks"));
 var socketPath = (dir2) => {
   const id = createHash("sha256").update(path8.resolve(dir2).toLowerCase()).digest("hex").slice(0, 16);
   return process.platform === "win32" ? `\\\\.\\pipe\\agy-tasks-${id}` : path8.join(os5.tmpdir(), `agy-tasks-${id}.sock`);

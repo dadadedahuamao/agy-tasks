@@ -260,10 +260,12 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   /* ---------- 界面状态暂存 ---------- */
   const ui = useRef<UiState | null>(null)
   const saving = useRef(0)
+  const flush = useRef(() => {})
   const saveUi = () => {
     if (!restored.current || env.frozen) return
     clearTimeout(saving.current)
-    saving.current = window.setTimeout(() => {
+    const now = () => {
+      saving.current = 0
       const u = ui.current!
       let m = u.modal
       // 只还原含有输入内容的弹窗
@@ -271,8 +273,20 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       else if (m?.type === 'reject') m = { ...m, text: (draft.current as string) ?? m.text }
       else m = null
       void api.request('ui.save', { ...u, modal: m }).catch(() => {})
-    }, 300)
+    }
+    flush.current = now
+    saving.current = window.setTimeout(now, 300)
   }
+  // 切走或关闭页面时，把还没写出的状态先写出去
+  useEffect(() => {
+    const leave = () => {
+      if (!saving.current || document.visibilityState === 'visible') return
+      clearTimeout(saving.current)
+      flush.current()
+    }
+    document.addEventListener('visibilitychange', leave)
+    return () => document.removeEventListener('visibilitychange', leave)
+  }, [])
   ui.current = { view, f, drawer, tab, modal, theme }
   useEffect(saveUi, [view, f, drawer, tab, modal, theme, phase])
 

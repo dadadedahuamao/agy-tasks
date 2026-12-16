@@ -5,7 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { Task, TaskView } from '../src/shared/types.ts'
-import { Feed } from '../src/service/api.ts'
+import { Feed, makeApi } from '../src/service/api.ts'
 import { fileKV, secret, socketPath } from '../src/service/files.ts'
 import { browse, clientProjects } from '../src/service/folders.ts'
 import * as git from '../src/service/git.ts'
@@ -13,7 +13,7 @@ import { Images } from '../src/service/images.ts'
 import { Store } from '../src/service/store.ts'
 import { Web } from '../src/service/web.ts'
 import { newer } from '../src/service/wire.ts'
-import { git as run, memory, repo, temp } from './helpers.ts'
+import { git as run, memory, repo, setup, temp } from './helpers.ts'
 
 const make = (no: number, o: Partial<Task> = {}) => ({ id: 't' + no, no, title: 'x', status: 'todo', updatedAt: no, ...o }) as Task
 
@@ -184,4 +184,12 @@ test('网页只接受自己打开的页面', async () => {
   const other = await new Promise<number>((r) => get2({ host: '127.0.0.1', port: new URL(at).port, headers: { host: 'evil.test', cookie } }, (x) => r(x.statusCode!)))
   assert.equal(other, 403)
   web.close()
+})
+
+test('任务保存后，再打开页面不会重新出现填好的弹窗', async () => {
+  const { s, input } = await setup()
+  const api = makeApi(s, new Feed())
+  await api('ui.save', { where: 'web', view: 'list', modal: { type: 'new', init: { title: 'x' } } })
+  await api('task.save', { ...input({ title: 'x' }), where: 'web' })
+  assert.deepEqual(s.ui, { web: { view: 'list', modal: null } })
 })

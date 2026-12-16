@@ -1,7 +1,7 @@
 // 用构建产物跑通插件入口、后台和测试用的 agy。先执行 npm run build
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -12,8 +12,8 @@ const plugin = path.join(root, 'plugins/agy-tasks')
 const open: { close(): void }[] = []
 after(() => open.forEach((o) => o.close()))
 
-function client(env: Record<string, string>) {
-  const p = spawn(process.execPath, ['./dist/server.mjs'], { cwd: plugin, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] })
+function client(env: Record<string, string>, cwd = plugin) {
+  const p = spawn(process.execPath, ['./dist/server.mjs'], { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] })
   const waits = new Map<number, (m: any) => void>()
   let buf = ''
   let id = 0
@@ -76,6 +76,16 @@ test('插件入口、后台和执行', { skip: !existsSync(path.join(plugin, 'di
   await until(async () => (t = (await read(c, 'snapshot')).value.tasks[0]).status === 'pending', 15e3)
   assert.equal(t.reason, 'review')
   assert.match((await c.tool('create_task', { title: 'x', project: '没有的项目' })).content[0].text, /请指定项目/)
+})
+
+test('运行时不占用安装目录，可以直接升级', { skip: !existsSync(path.join(plugin, 'dist/server.mjs')) && '还没有构建' }, async () => {
+  const home = temp()
+  const at = path.join(home, 'installed')
+  cpSync(plugin, at, { recursive: true })
+  const a = client({ AGY_TASKS_HOME: home, AGY_TASKS_AGY: path.join(root, 'test/agy.mjs'), AGY_TASKS_GEMINI: home, FAKE_ROOT: repo(), FAKE_STATE: path.join(home, 'threads.json') }, at)
+  assert.ok(!(await a.tool('list_tasks')).isError)
+  renameSync(at, at + '-old')
+  renameSync(at + '-old', at)
 })
 
 test('后台随会话一起被结束时，其他会话接管并接着执行', { skip: !existsSync(path.join(plugin, 'dist/server.mjs')) && '还没有构建' }, async () => {

@@ -13,6 +13,15 @@ const crumbs = (path: string) => {
   const at = (i: number) => (win ? parts.slice(0, i + 1).join('\\') + (i ? '' : '\\') : '/' + parts.slice(0, i + 1).join('/'))
   return parts.map((name, i) => ({ name, path: at(i) }))
 }
+/** 一行放不下时收起前面的层级，返回从第几级开始显示 */
+const shownFrom = (l: { name: string }[]) => {
+  let i = l.length
+  for (let room = 54; i > 0; i--) {
+    room -= [...l[i - 1]!.name].reduce((n, c) => n + (c > '\u2e7f' ? 2 : 1), 0) + 3
+    if (room < 0) break
+  }
+  return Math.min(i, Math.max(0, l.length - 1))
+}
 export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
   const [recent, setRecent] = useState<Folder[] | null>(null)
   const [dir, setDir] = useState<FolderList | null>(null)
@@ -94,14 +103,18 @@ export function FolderPicker({ api, x }: { api: Api; x: Actions }) {
               <Icon n="arrow-left" s />
             </button>
             {!dir.path && <span class="dim">这台电脑</span>}
-            {crumbs(dir.path).map((c, i, l) => (
-              <>
-                {i > 0 && <i>/</i>}
-                <button class="trunc" disabled={i === l.length - 1} onClick={() => void browse(c.path)}>
-                  {c.name}
-                </button>
-              </>
-            ))}
+            {crumbs(dir.path).map((c, i, l) => {
+              const from = shownFrom(l)
+              if (i < from - 1) return null
+              return (
+                <>
+                  {i > 0 && i >= from && <i>/</i>}
+                  <button class="trunc" title={i < from ? c.path : undefined} disabled={i === l.length - 1} onClick={() => void browse(c.path)}>
+                    {i < from ? '…' : c.name}
+                  </button>
+                </>
+              )
+            })}
           </div>
           <div class="flist" ref={box}>
             <ul>{dir.list.map((f) => row(f, true))}</ul>

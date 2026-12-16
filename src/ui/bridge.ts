@@ -70,7 +70,7 @@ const outside = (): { call: Call; where: string; show: (uri: string) => Promise<
   where: 'web',
   show: async () => false,
   call: async (method, params = {}) => {
-    const r = await fetch('/call', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).catch(() => null)
+    const r = await fetch('/call', { method: 'POST', keepalive: method === 'ui.save', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).catch(() => null)
     if (!r?.ok) throw failure({ message: r?.status === 403 ? '这个网页已经失效，请在 agy 里重新运行 /agy-tasks' : '任务看板的后台没有响应', code: 'unavailable' })
     const m = await r.json()
     if (m.error) throw failure(m.error)
@@ -136,7 +136,7 @@ export async function open(version: string): Promise<Api> {
         if (!(await show(uri))) await call(name, { ...(input as object), direct: true })
         return
       }
-      const r = await call(name, name === 'snapshot' || name === 'ui.save' ? { ...(input as object), where } : input)
+      const r = await call(name, ['snapshot', 'ui.save', 'task.save'].includes(name) ? { ...(input as object), where } : input)
       if (name === 'snapshot') {
         seq = r.seq
         running = new Set(r.tasks.filter((t: { status: string }) => t.status === 'running').map((t: { id: string }) => t.id))
