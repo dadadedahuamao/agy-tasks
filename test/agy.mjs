@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const MODELS = { 'm-fast': ['low', 'high'], 'm-deep': ['low', 'medium', 'high'], 'm-plain': [] }
+const MODELS = { 'm-fast': ['low', 'high'], 'm-deep': ['low', 'medium', 'high'], 'm-plain': [], 'gemini-orch': [], 'other': ['low'] }
+const NAMES = { 'gemini-orch': 'Orchestrator (Fast)', other: 'Other 5' }
 const text = (t) => ({ type: 'text', text: t })
 const bad = (message, code = -32603) => Object.assign(new Error(message), { code })
 
@@ -36,7 +37,7 @@ export class Conn {
   config(t) {
     const levels = MODELS[t.model]
     return [
-      { id: 'model', currentValue: t.model, options: Object.keys(MODELS).map((value) => ({ value, name: value.toUpperCase() })) },
+      { id: 'model', currentValue: t.model, options: Object.keys(MODELS).map((value) => ({ value, name: NAMES[value] ?? 'Gemini ' + value })) },
       ...(levels.length ? [{ id: 'thought_level', currentValue: levels.includes(t.effort) ? t.effort : levels.at(-1), options: levels.map((value) => ({ value, name: value })) }] : [])
     ]
   }
@@ -59,7 +60,7 @@ export class Conn {
     if (method === 'session/list') return { sessions: [...w.threads.values()].map((t) => ({ sessionId: t.id, cwd: t.cwd.replace(/\\/g, '/').replace(/^(?=[A-Z]:)/i, '/'), updatedAt: new Date(t.at).toISOString() })) }
     if (!w.account) throw bad('Please sign in with "agy" or run "agy acp --login"', -32000)
     if (method === 'session/new') {
-      const t = { id: `s${process.pid}-${++w.n}-${Date.now().toString(36)}`, cwd: p.cwd, model: 'm-fast', effort: 'high', mode: 'default', full: this.full, turns: [], at: Date.now() }
+      const t = { id: `s${process.pid}-${++w.n}-${Date.now().toString(36)}`, cwd: p.cwd, model: w.model ?? 'm-fast', effort: 'high', mode: 'default', full: this.full, turns: [], at: Date.now() }
       w.threads.set(t.id, t)
       this.take(t)
       w.save()

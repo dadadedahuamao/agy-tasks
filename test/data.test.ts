@@ -15,6 +15,8 @@ import { Store } from '../src/service/store.ts'
 import { Web } from '../src/service/web.ts'
 import { newer } from '../src/service/wire.ts'
 import { git as run, memory, repo, setup, temp } from './helpers.ts'
+// @ts-ignore 测试用的假 agy 没有类型
+import { World } from './agy.mjs'
 
 const make = (no: number, o: Partial<Task> = {}) => ({ id: 't' + no, no, title: 'x', status: 'todo', updatedAt: no, ...o }) as Task
 
@@ -202,4 +204,20 @@ test('任务保存后，再打开页面不会重新出现填好的弹窗', async
   await api('ui.save', { where: 'web', view: 'list', modal: { type: 'new', init: { title: 'x' } } })
   await api('task.save', { ...input({ title: 'x' }), where: 'web' })
   assert.deepEqual(s.ui, { web: { view: 'list', modal: null } })
+})
+
+test('只提供 Gemini 模型，agy 默认用其他模型时在对话里新建也换成 Gemini', async () => {
+  const world = new World(repo())
+  world.model = 'other'
+  const { s, store, sent, input } = await setup({ world })
+  assert.deepEqual(s.agy.models.map((m) => m.name), ['Gemini m-fast', 'Gemini m-deep', 'Gemini m-plain'])
+  assert.equal(s.agy.model, 'other')
+  assert.ok(!sent('session/set_config_option').some((p: { value: string }) => ['other', 'gemini-orch'].includes(p.value)), '不为筛掉的模型读取推理强度')
+  const api = makeApi(s, new Feed())
+  const only = () => [...store.tasks.values()].at(-1)!
+  await api('tool.create', { title: '一', project: world.root })
+  assert.equal(only().model, 'm-fast')
+  await s.save(input({ model: 'm-deep', effort: 'low' }))
+  await api('tool.create', { title: '二', project: world.root })
+  assert.deepEqual([only().model, only().effort], ['m-deep', 'low'], '沿用上次的选择')
 })

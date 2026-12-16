@@ -33,7 +33,7 @@ export const otherFolders = () => db.folders.filter((f) => !db.workspaces.some((
 const EFFORT: Record<string, string> = { none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极高' }
 export const effortName = (id: string) => EFFORT[id] ?? id
 export const modelOf = (id?: string) => db.agy.models.find((m) => m.id === id)
-/** agy 设置里的默认模型当前账号能不能用 */
+/** agy 设置里的默认模型能不能在看板里用：账号支持，并且属于 Gemini 系列 */
 export const defaultWorks = () => !db.agy.model || !db.agy.models.length || !!modelOf(db.agy.model)
 /** 沿用上次的选择；默认模型不可用时选第一个能用的 */
 export const defaultModel = (): { model?: string; effort?: string } => {

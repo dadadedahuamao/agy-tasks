@@ -719,6 +719,7 @@ var QUIET = 25e3;
 var PEEK_GAP = 8e3;
 var MODE = { ask: "default", edit: "accept-edits", auto: "auto", full: "default" };
 var PRIORITY = ["urgent", "high", "normal", "low"];
+var offered = (name) => /^gemini\b/i.test(String(name));
 var INSTALL = process.platform === "win32" ? "irm https://antigravity.google/cli/install.ps1 | iex" : "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 var textOf = (e) => String(e?.message ?? e);
 var within = (p, root) => norm(p) === norm(root) || norm(p).startsWith(norm(root) + path6.sep);
@@ -875,6 +876,7 @@ var Service = class {
       const model = pick(s2, "model");
       const models = [];
       for (const o of model?.options ?? []) {
+        if (!offered(o.name)) continue;
         const r = await link.call("session/set_config_option", { sessionId: id, configId: "model", value: o.value }).catch(() => ({}));
         const level = pick(r, "thought_level");
         models.push({ id: o.value, name: o.name, note: o.description || void 0, efforts: level?.options.map((x) => x.value) ?? [], effort: level?.currentValue ?? "" });
@@ -1756,6 +1758,12 @@ function makeApi(s2, feed2, saveUi = () => {
 }
 var STATUS = { todo: "未开始", running: "进行中", pending: "待处理", done: "已完成" };
 var line = (t) => ({ code: code(t), title: t.title, project: t.projectName, status: STATUS[t.status], priority: t.priority, due: t.due, waiting_for: t.status === "pending" ? t.run?.ask?.slice(0, 300) : void 0 });
+function modelFor(s2, last) {
+  const { models, model } = s2.agy;
+  const has = (id) => models.some((m) => m.id === id);
+  if (!models.length || (last.model ? has(last.model) : !model || has(model))) return { model: last.model, effort: last.effort };
+  return { model: models[0].id, effort: void 0 };
+}
 async function create(s2, p) {
   await s2.refresh();
   const want = String(p.project ?? "").trim();
@@ -1777,8 +1785,7 @@ async function create(s2, p) {
     accept: (Array.isArray(p.acceptance) ? p.acceptance : []).map((text) => ({ text: String(text), done: false })),
     projectId: w.projectId,
     workspaceId: w.id,
-    model: last.model,
-    effort: last.effort,
+    ...modelFor(s2, last),
     access: "ask",
     priority: p.priority ?? "normal",
     worktree: !!p.worktree,

@@ -1,6 +1,6 @@
 // 界面和 agy 可以调用的全部方法，以及推送给界面的变化
 import path from 'node:path'
-import type { Change, Changes, Status, Task, TaskInput } from '../shared/types.ts'
+import type { Change, Changes, Prefer, Status, Task, TaskInput } from '../shared/types.ts'
 import { code, findProjects } from '../shared/util.ts'
 import type { ImagePart } from './images.ts'
 import { type Service, UserError } from './service.ts'
@@ -106,6 +106,13 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
 const STATUS: Record<Status, string> = { todo: '未开始', running: '进行中', pending: '待处理', done: '已完成' }
 const line = (t: Task) => ({ code: code(t), title: t.title, project: t.projectName, status: STATUS[t.status], priority: t.priority, due: t.due, waiting_for: t.status === 'pending' ? t.run?.ask?.slice(0, 300) : undefined })
 
+/** 沿用上次的选择。上次的或 agy 默认的模型不在可选范围时，用第一个可选的 */
+function modelFor(s: Service, last: Prefer) {
+  const { models, model } = s.agy
+  const has = (id?: string) => models.some((m) => m.id === id)
+  if (!models.length || (last.model ? has(last.model) : !model || has(model))) return { model: last.model, effort: last.effort }
+  return { model: models[0]!.id, effort: undefined }
+}
 async function create(s: Service, p: Params) {
   await s.refresh()
   const want = String(p.project ?? '').trim()
@@ -124,7 +131,7 @@ async function create(s: Service, p: Params) {
   if (!w) throw new UserError(`请指定项目。可选：${(named.length ? named : s.projects).slice(0, 30).map((x) => x.name).join('、') || '还没有项目，请先在看板里添加'}`, 'invalid_params')
   const r = await s.save({
     title: p.title, desc: p.description ?? '', accept: (Array.isArray(p.acceptance) ? p.acceptance : []).map((text: unknown) => ({ text: String(text), done: false })),
-    projectId: w.projectId, workspaceId: w.id, model: last.model, effort: last.effort, access: 'ask', priority: p.priority ?? 'normal',
+    projectId: w.projectId, workspaceId: w.id, ...modelFor(s, last), access: 'ask', priority: p.priority ?? 'normal',
     worktree: !!p.worktree, start: p.start, due: p.due, run: !!p.run
   })
   return { ...line(s.store.tasks.get(r.task.id)!), error: r.error }

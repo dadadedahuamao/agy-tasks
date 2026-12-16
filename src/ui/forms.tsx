@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Check as Criterion, Folder, TaskDetail, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { type Anchor, Icon, Modal, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, type Option, wave } from './base.tsx'
+import { type Anchor, Icon, Modal, ModelMark, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, type Option, wave } from './base.tsx'
 import { Answer, Talk } from './drawer.tsx'
 import { FolderPicker } from './folders.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
@@ -230,10 +230,10 @@ export function TaskForm({ api, t, init, schedule, browse = false, x }: { api: A
   if (t && !places.some((o) => o.id === place)) places.push({ id: place, name: placeOf(t), icon: 'git-branch' })
   const model = modelOf(v.model ?? db.agy.model)
   const models: Option<string>[] = [
-    { id: '', name: '默认模型', sub: defaultWorks() ? (modelOf(db.agy.model)?.name ?? db.agy.model) : '当前账号不可用', disabled: !defaultWorks() },
-    ...db.agy.models.map((m) => ({ id: m.id, name: m.name }))
+    { id: '', name: '默认模型', mark: <ModelMark name={defaultWorks() ? (modelOf(db.agy.model)?.name ?? 'gemini') : ''} />, sub: defaultWorks() ? (modelOf(db.agy.model)?.name ?? db.agy.model) : '不可用', disabled: !defaultWorks() },
+    ...db.agy.models.map((m) => ({ id: m.id, name: m.name, mark: <ModelMark name={m.name} /> }))
   ]
-  if (v.model && !modelOf(v.model)) models.push({ id: v.model, name: v.model, sub: '当前账号不可用' })
+  if (v.model && !modelOf(v.model)) models.push({ id: v.model, name: v.model, mark: <ModelMark />, sub: '不可用' })
   const efforts: Option<string>[] = [{ id: '', name: '跟随模型默认', sub: model && effortName(model.effort) }, ...(model?.efforts ?? ['low', 'medium', 'high']).map((id) => ({ id, name: effortName(id) }))]
   return (
     <>
@@ -419,7 +419,7 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
     : problem
       ? problem
       : badModel
-        ? `${t.model ? '选择的' : 'agy 里设置的默认'}模型 ${t.model ?? db.agy.model} 当前账号用不了，换一个模型后再执行。`
+        ? `${t.model ? '选择的' : 'agy 里设置的默认'}模型 ${t.model ?? db.agy.model} 不能在看板里使用，换一个 Gemini 模型后再执行。`
         : busy
           ? `这个目录里已有 ${busy} 个任务在执行，同时修改容易互相覆盖，建议新建工作树。`
           : t.run?.thread
@@ -456,7 +456,7 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
           <span class="trunc">{w ? w.branch || '不是 Git 仓库' : '目录已移除'}</span>
         </KV>
         <KV name="模型">
-          <Icon n="sparkles" s />
+          <ModelMark name={modelLabel(t)} />
           <span class="trunc">{modelLabel(t)}</span>
         </KV>
         <KV name="权限">

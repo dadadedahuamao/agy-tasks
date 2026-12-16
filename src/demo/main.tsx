@@ -192,7 +192,7 @@ function play(c: Stage) {
   const go: Record<string, () => void> = {
     '01': () => c.setView('list'),
     '02': () => c.setView('timeline'),
-    '03': () => c.setModal({ type: 'new', init: full }),
+    '03': () => c.setModal({ type: 'new', init: { ...full, model: 'gemini-4-hydrogen', effort: 'high' } }),
     '04': () => choose('项目'),
     '05': () => {
       choose('项目')

@@ -1515,14 +1515,10 @@
 .ot .g4 {
   margin-top: 14px;
 }
+.ot .g2,
 .ot .g4 {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px 10px;
-}
-.ot .g2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 12px;
 }
 .ot .inp {
@@ -2620,9 +2616,6 @@
 .ot.w-xs .radio {
   grid-template-columns: 1fr;
 }
-.ot.w-xs .g4 {
-  grid-template-columns: 1fr 1fr;
-}
 .ot.w-xs .m-f {
   flex-wrap: wrap;
 }
@@ -2726,6 +2719,23 @@
   margin-top: 4px;
   color: var(--ink-3);
   font-size: 12px;
+}
+
+/* Gemini 图标 */
+.ot .gem {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background:
+    radial-gradient(circle at 50% 4%, #f94543 12%, transparent 42%),
+    radial-gradient(circle at 4% 50%, #fabc12 12%, transparent 42%),
+    radial-gradient(circle at 50% 96%, #08b962 12%, transparent 44%),
+    #3186ff;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z'/%3E%3C/svg%3E") center / 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z'/%3E%3C/svg%3E") center / 100% no-repeat;
+}
+.ot .mi:disabled .gem {
+  opacity: 0.45;
 }
 
 /* 固定在项目列表底部，不随列表滚动 */

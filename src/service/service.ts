@@ -74,6 +74,8 @@ const PEEK_GAP = 8e3
 /** 四种权限对应 agy 的模式。完全放行还要在启动时指定 */
 const MODE: Record<Access, string> = { ask: 'default', edit: 'accept-edits', auto: 'auto', full: 'default' }
 const PRIORITY = ['urgent', 'high', 'normal', 'low']
+/** 看板只提供 Gemini 系列。按显示名称判断，Orchestrator 的编号也以 gemini 开头 */
+const offered = (name: unknown) => /^gemini\b/i.test(String(name))
 const INSTALL = process.platform === 'win32' ? 'irm https://antigravity.google/cli/install.ps1 | iex' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
 const textOf = (e: unknown) => String((e as Error)?.message ?? e)
 const within = (p: string, root: string) => norm(p) === norm(root) || norm(p).startsWith(norm(root) + path.sep)
@@ -238,6 +240,7 @@ export class Service {
       const model = pick(s, 'model')
       const models: Model[] = []
       for (const o of model?.options ?? []) {
+        if (!offered(o.name)) continue
         const r = await link.call('session/set_config_option', { sessionId: id, configId: 'model', value: o.value }).catch(() => ({}))
         const level = pick(r, 'thought_level')
         models.push({ id: o.value, name: o.name, note: o.description || undefined, efforts: level?.options.map((x: Any) => x.value) ?? [], effort: level?.currentValue ?? '' })

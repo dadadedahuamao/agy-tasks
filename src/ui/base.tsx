@@ -72,6 +72,8 @@ export const Chip = ({ s }: { s: S }) => (
   </span>
 )
 const BARS: Record<Priority, number> = { urgent: 3, high: 3, normal: 2, low: 1 }
+/** 模型图标。看板只提供 Gemini 系列，其他的只会出现在以前的任务里 */
+export const ModelMark = ({ name }: { name?: string }) => (/^gemini/i.test(name ?? '') ? <span class="gem" aria-hidden="true" /> : <Icon n="sparkles" s />)
 export const Prio = ({ p }: { p: Priority }) => (
   <span class={'prio ' + p} role="img" aria-label={'优先级' + PRIORITY[p]} title={'优先级：' + PRIORITY[p]}>
     {[0, 1, 2].map((i) => (
