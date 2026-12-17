@@ -115,6 +115,42 @@ export const Check = ({ on, onClick, label, children }: { on: boolean; onClick: 
     {children}
   </button>
 )
+/** 支持未选、半选、全选与禁用态的三态复选框控件 */
+export const TriCheck = ({
+  state,
+  disabled,
+  locked,
+  cls = '',
+  label,
+  title,
+  onClick,
+  children
+}: {
+  state: 'off' | 'some' | 'on'
+  disabled?: boolean
+  locked?: boolean
+  cls?: string
+  label?: string
+  title?: string
+  onClick?: (e: MouseEvent) => void
+} & Kids) => (
+  <button
+    type="button"
+    class={'ck tri' + (locked ? ' locked' : '') + (cls ? ' ' + cls : '')}
+    role="checkbox"
+    aria-checked={state === 'some' ? 'mixed' : state === 'on'}
+    aria-disabled={disabled || locked || undefined}
+    aria-label={label}
+    title={title}
+    disabled={disabled}
+    onClick={onClick}
+  >
+    <span class={'cb pick-cb' + (state !== 'off' ? ' on' : '') + (state === 'some' ? ' half' : '') + (disabled || locked ? ' dis' : '')}>
+      <Icon n={state === 'some' ? 'minus' : 'check'} />
+    </span>
+    {children}
+  </button>
+)
 export const Hit = ({ text, q }: { text: string; q: string }) => {
   const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1
   return i < 0 ? (
@@ -158,6 +194,7 @@ export function useSurface(ref: RefObject<HTMLElement>, onClose: () => void) {
   }, [])
 }
 
+/** 通用模态弹窗，支持 ESC 关闭最上层且禁止点击遮罩或失焦自动关闭 */
 export const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, onPaste, foot, children }: { title: string; sub?: string; tools?: ComponentChildren; cls?: string; width?: number; onClose: () => void; onPaste?: (e: ClipboardEvent) => void; foot?: ComponentChildren } & Kids) => {
   const ref = useRef<HTMLDivElement>(null)
   useSurface(ref, onClose)
@@ -167,7 +204,7 @@ export const Modal = ({ title, sub, tools, cls = '', width = 460, onClose, onPas
   })
   return (
     <div class="layer">
-      <div class="scrim" onClick={onClose} />
+      <div class="scrim" />
       <div class="modal-wrap">
         <div class={'modal' + (cls && ' ' + cls)} ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ maxWidth: width + 'px' }} onPaste={onPaste}>
           <div class="m-h">
@@ -240,10 +277,12 @@ interface ItemProps extends Kids {
   on?: boolean
   danger?: boolean
   disabled?: boolean
+  title?: string
   onClick: () => void
 }
-export const MI = ({ icon, mark, children, sub, note, on, danger, disabled, onClick }: ItemProps) => (
-  <button type="button" class={'mi' + (danger ? ' danger' : '') + (note ? ' two' : '')} role="menuitem" disabled={disabled} onClick={onClick}>
+/** 弹出菜单中的单个操作项 */
+export const MI = ({ icon, mark, children, sub, note, on, danger, disabled, title, onClick }: ItemProps) => (
+  <button type="button" class={'mi' + (danger ? ' danger' : '') + (note ? ' two' : '')} role="menuitem" disabled={disabled} title={title} onClick={onClick}>
     {mark}
     {icon && <Icon n={icon} />}
     {note ? (

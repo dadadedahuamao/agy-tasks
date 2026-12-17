@@ -23,6 +23,9 @@
   --run: #1a66d2;
   --run-soft: #eef5fd;
   --run-line: #cfe2f8;
+  --pick: #1a66d2;
+  --pick-soft: rgba(26, 102, 210, 0.08);
+  --pick-line: rgba(26, 102, 210, 0.48);
   --wave: #bfdaf5;
   --wave-line: #7fb2e8;
   --wait: #a9500c;
@@ -78,6 +81,9 @@
   --run: #8fbcf7;
   --run-soft: rgba(95, 160, 240, 0.13);
   --run-line: rgba(95, 160, 240, 0.32);
+  --pick: #3b82f6;
+  --pick-soft: rgba(59, 130, 246, 0.15);
+  --pick-line: rgba(96, 165, 250, 0.56);
   --wave: #274466;
   --wave-line: #5b94d4;
   --wait: #f5b183;
@@ -2966,4 +2972,251 @@ html:not(.dark) .ot:not(.dark) :is(.modal.help,.pop:has(.help-menu)) {
 .ot .board-heading .scope svg { flex: none; }
 .ot .top .acts { margin-left: auto; }
 .ot.w-s .board-heading { max-width: calc(100% - 162px); margin-right: 0; }
+
+/* ---------- 批量选择与删除确认 ---------- */
+.ot .batch-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 0 24px 10px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: var(--run-soft);
+  box-shadow: inset 0 0 0 1px var(--run-line);
+}
+.ot.w-s .batch-bar {
+  margin: 0 16px 10px;
+  padding: 8px 12px;
+}
+.ot .batch-l,
+.ot .batch-r {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.ot .batch-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--run-line);
+  flex: none;
+}
+.ot .batch-cnt {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.ot .batch-cnt b {
+  color: var(--run);
+  font-weight: 600;
+}
+.ot .batch-hint {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.ot .ck.tri {
+  gap: 7px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ot .ck.tri.locked,
+.ot .ck.tri:disabled {
+  cursor: default;
+}
+.ot .ck.tri.locked {
+  opacity: 0.45;
+}
+.ot .cb.pick-cb {
+  border-radius: 5px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--line-2);
+  color: #ffffff;
+  transition: background 0.14s, box-shadow 0.14s;
+}
+.ot .ck.tri:hover:not(:disabled):not(.locked) .cb.pick-cb:not(.on) {
+  box-shadow: inset 0 0 0 1.5px var(--pick);
+}
+.ot .cb.pick-cb.on {
+  background: var(--pick);
+  box-shadow: none;
+  color: #ffffff;
+}
+.ot .cb.pick-cb.dis {
+  background: var(--idle-soft);
+  box-shadow: inset 0 0 0 1.5px var(--line-2);
+  color: var(--ink-4);
+}
+.ot .col-pick,
+.ot .gh-pick {
+  font-size: 12px;
+  color: var(--ink-2);
+  padding: 2px 6px;
+  border-radius: 6px;
+  transition: background 0.14s, color 0.14s;
+}
+.ot .col-pick:hover,
+.ot .gh-pick:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ot .pick-tip {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.ot .card-pick {
+  margin: -3px -3px -3px -8px;
+  padding: 3px;
+  border-radius: 6px;
+}
+.ot .row-pick {
+  flex: none;
+  padding: 2px;
+  margin-left: -2px;
+}
+.ot .card.pickable {
+  cursor: pointer;
+  user-select: none;
+}
+.ot .card.pick-locked {
+  cursor: default;
+}
+.ot .card.todo.picked,
+.ot .card.done.picked {
+  background: var(--pick-soft);
+  box-shadow: inset 0 0 0 1.5px var(--pick);
+}
+.ot .card.pending.picked {
+  background: var(--pick-soft);
+  box-shadow: inset 0 0 0 1.5px var(--pick);
+}
+.ot .card.pending.picked .card-b {
+  box-shadow: 0 0 0 1px var(--run-line), var(--sh-card);
+}
+.ot .pick-dim,
+.ot .card.pickable .askbox {
+  pointer-events: none;
+  opacity: 0.45;
+}
+.ot .tr.pickable {
+  user-select: none;
+}
+.ot .tr.pick-locked {
+  cursor: default;
+}
+.ot .tr.pick-locked:hover {
+  background: transparent;
+}
+.ot .tr.picked {
+  background: var(--pick-soft);
+  box-shadow: inset 3px 0 0 var(--pick);
+}
+.ot .tr.picked:hover {
+  background: var(--run-soft);
+}
+
+/* 删除确认弹窗 */
+.ot .del-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ot .del-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.ot .del-badge svg.i {
+  width: 18px;
+  height: 18px;
+}
+.ot .del-head h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.45;
+}
+.ot .del-head p {
+  margin-top: 2px;
+  font-size: 12.5px;
+}
+.ot .del-scope {
+  margin-top: 14px;
+  padding: 10px 13px;
+  border-radius: 11px;
+  background: var(--well);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ot .del-scope li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.ot .del-scope li svg.i {
+  color: var(--danger);
+}
+.ot .del-scope li.keep svg.i {
+  color: var(--run);
+}
+.ot .del-scope b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ot .del-list {
+  margin-top: 12px;
+  max-height: 220px;
+  overflow-y: auto;
+  border-radius: 11px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+.ot .del-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+}
+.ot .del-item + .del-item {
+  border-top: 1px solid var(--line);
+}
+.ot .del-code {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-3);
+  width: 58px;
+}
+.ot .del-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+}
+.ot .del-st {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.ot .del-st .st {
+  width: 13px;
+  height: 13px;
+}
 @font-face { font-family: "Geist Tasks"; src: url(__GEIST_FONT__) format("woff2"); font-weight: 100 900; font-display: block; }

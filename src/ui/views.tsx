@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks'
 import type { Priority, Status as S, TaskView } from '../shared/types.ts'
 import { addDays, ago, code, DAY, dayKey, keyDay, monday, plain, range, spark } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { Elapsed, Hit, Icon, Prio, PRIORITY, REASON, rectOf, Status, STATUS, STATUS_IDS, Wave } from './base.tsx'
+import { Elapsed, Hit, Icon, Prio, PRIORITY, REASON, rectOf, Status, STATUS, STATUS_IDS, TriCheck, Wave } from './base.tsx'
 import { Answer, Rich } from './drawer.tsx'
 import { env, placeOf, projectName } from './env.ts'
 
@@ -13,6 +13,20 @@ export interface Filter {
   status: S[]
   priority: Priority[]
   updated: number
+}
+/** 批量选择上下文，控制看板与列表的勾选与分组全选 */
+export interface BatchSelect {
+  on: boolean
+  selected: Set<string>
+  toggle(t: TaskView): void
+  toggleGroup(items: TaskView[]): void
+}
+/** 计算一组可删任务的勾选三态 */
+const groupState = (items: TaskView[], selected: Set<string>): 'off' | 'some' | 'on' => {
+  const deletable = items.filter((t) => t.status !== 'running')
+  if (!deletable.length) return 'off'
+  const hit = deletable.filter((t) => selected.has(t.id)).length
+  return hit === 0 ? 'off' : hit === deletable.length ? 'on' : 'some'
 }
 export const EMPTY: Filter = { q: '', project: [], status: [], priority: [], updated: 0 }
 export const has = (t: TaskView, q: string) => (code(t) + t.title + projectName(t)).toLowerCase().includes(q.trim().toLowerCase())
@@ -179,10 +193,13 @@ const Quick = ({ t, x, big }: { t: TaskView; x: Actions; big?: boolean }) => {
 const Rank = ({ t }: { t: TaskView }) => (t.priority === 'urgent' || t.priority === 'high' ? <Prio p={t.priority} /> : null)
 
 /* ---------- 看板 ---------- */
-/** 渲染单个任务卡片，核心按钮前置到卡片底部，空白处不触发弹窗以防误触 */
-function Card({ t, q, one, x }: { t: TaskView; q: string; one: boolean; x: Actions }) {
+/** 渲染单个任务卡片，核心按钮前置到卡片底部，批量模式下支持点击勾选并禁用拖拽与底栏操作 */
+function Card({ t, q, one, x, batch }: { t: TaskView; q: string; one: boolean; x: Actions; batch?: BatchSelect }) {
   const r = t.run
   const what = t.reason === 'permission' && r?.request?.what
+  const pickMode = !!batch?.on
+  const locked = pickMode && t.status === 'running'
+  const picked = pickMode && !locked && batch.selected.has(t.id)
   const ctx = (e: MouseEvent) => {
     e.preventDefault()
     x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY })
@@ -202,13 +219,14 @@ function Card({ t, q, one, x }: { t: TaskView; q: string; one: boolean; x: Actio
   }
   return (
     <article
-      class={`card ${t.status}${t.reason === 'failed' ? ' bad' : ''}`}
+      class={`card ${t.status}${t.reason === 'failed' ? ' bad' : ''}${pickMode ? ' pickable' : ''}${picked ? ' picked' : ''}${locked ? ' pick-locked' : ''}`}
       aria-label={`${code(t)} ${t.title}，${STATUS[t.status]}`}
-      draggable
+      draggable={!pickMode}
       data-id={t.id}
+      onClick={pickMode ? () => batch.toggle(t) : undefined}
       onContextMenu={ctx}
-      onDragStart={dragStart}
-      onDragEnd={dragEnd}
+      onDragStart={pickMode ? undefined : dragStart}
+      onDragEnd={pickMode ? undefined : dragEnd}
     >
       {t.status === 'running' && r && <Wave v={spark(r.calls, env.now())} />}
       <div class="card-t">
@@ -226,9 +244,20 @@ function Card({ t, q, one, x }: { t: TaskView; q: string; one: boolean; x: Actio
         )}
         <Place t={t} />
         <span class="grow" />
-        <button class="ib sm" aria-label="更多操作" aria-haspopup="menu" onClick={stop((e) => x.menu(t.id, rectOf(e)))}>
-          <Icon n="ellipsis" />
-        </button>
+        {pickMode ? (
+          <TriCheck
+            cls="card-pick"
+            state={picked ? 'on' : 'off'}
+            locked={locked}
+            label={locked ? '进行中的任务无法删除' : picked ? `取消选择 ${code(t)}` : `选择 ${code(t)}`}
+            title={locked ? '进行中的任务无法删除，请先停止' : undefined}
+            onClick={stop(() => batch.toggle(t))}
+          />
+        ) : (
+          <button class="ib sm" aria-label="更多操作" aria-haspopup="menu" onClick={stop((e) => x.menu(t.id, rectOf(e)))}>
+            <Icon n="ellipsis" />
+          </button>
+        )}
       </div>
       <div class="card-b">
         <h3>
@@ -265,7 +294,7 @@ function Card({ t, q, one, x }: { t: TaskView; q: string; one: boolean; x: Actio
           </div>
         )}
         {t.status === 'done' && <div class="fin num">{since(t.doneAt)} 完成</div>}
-        <div class="card-acts">
+        <div class={'card-acts' + (pickMode ? ' pick-dim' : '')}>
           <CardActions t={t} x={x} />
         </div>
       </div>
@@ -274,13 +303,15 @@ function Card({ t, q, one, x }: { t: TaskView; q: string; one: boolean; x: Actio
 }
 const EMPTY_TEXT: Record<S, string> = { todo: '还没有待启动的任务', running: '没有正在执行的任务', pending: '没有需要你处理的事', done: '完成的任务会出现在这里' }
 
-export function Board({ list, f, x, dragging }: { list: TaskView[]; f: Filter; x: Actions; dragging: TaskView | null }) {
+/** 看板视图，批量选择模式下在可删列头展示全选复选框 */
+export function Board({ list, f, x, dragging, batch }: { list: TaskView[]; f: Filter; x: Actions; dragging: TaskView | null; batch?: BatchSelect }) {
   const [over, setOver] = useState<S | null>(null)
+  const pickMode = !!batch?.on
   return (
     <div class="board">
       {STATUS_IDS.map((s) => {
         const items = list.filter((t) => t.status === s).sort(ORDER[s])
-        const can = !!dragging && x.canDrop(dragging, s)
+        const can = !pickMode && !!dragging && x.canDrop(dragging, s)
         const cls = `col ${s}` + (can && over === s ? ' over' : '') + (dragging && !can && dragging.status !== s ? ' no' : '')
         return (
           <section
@@ -304,6 +335,18 @@ export function Board({ list, f, x, dragging }: { list: TaskView[]; f: Filter; x
               <h2>{STATUS[s]}</h2>
               <span class="num">{items.length}</span>
               <span class="grow" />
+              {pickMode && s !== 'running' && items.length > 0 && (
+                <TriCheck
+                  cls="col-pick"
+                  state={groupState(items, batch.selected)}
+                  label={`全选${STATUS[s]}列`}
+                  title={`全选「${STATUS[s]}」列`}
+                  onClick={() => batch.toggleGroup(items)}
+                >
+                  <span>全选本列</span>
+                </TriCheck>
+              )}
+              {pickMode && s === 'running' && items.length > 0 && <span class="pick-tip">进行中不可删除</span>}
               {s === 'todo' && (
                 <button class="ib sm" aria-label="快速新建" title="快速新建" onClick={(e) => x.pop({ type: 'quick', anchor: rectOf(e) })}>
                   <Icon n="plus" />
@@ -312,7 +355,7 @@ export function Board({ list, f, x, dragging }: { list: TaskView[]; f: Filter; x
             </header>
             <div class="col-b">
               {items.map((t) => (
-                <Card key={t.id} t={t} q={f.q.trim()} one={f.project.length === 1} x={x} />
+                <Card key={t.id} t={t} q={f.q.trim()} one={f.project.length === 1} x={x} batch={batch} />
               ))}
               {!items.length && <div class="empty">{x.filtered ? '没有符合条件的任务' : EMPTY_TEXT[s]}</div>}
             </div>
@@ -385,12 +428,35 @@ export function Inbox({ list, x }: { list: TaskView[]; x: Actions }) {
   )
 }
 /* ---------- 列表 ---------- */
-export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }) {
+/** 列表视图，批量选择模式下在分组头提供全选并在每行左侧展示复选框 */
+export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Actions; batch?: BatchSelect }) {
   const q = f.q.trim()
+  const pickMode = !!batch?.on
   const row = (t: TaskView) => {
+    const locked = pickMode && t.status === 'running'
+    const picked = pickMode && !locked && batch.selected.has(t.id)
     return (
-      <div class="tr" role="row" key={t.id} onContextMenu={(e) => { e.preventDefault(); x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) }}>
+      <div
+        class={'tr' + (pickMode ? ' pickable' : '') + (picked ? ' picked' : '') + (locked ? ' pick-locked' : '')}
+        role="row"
+        key={t.id}
+        onClick={pickMode ? () => batch.toggle(t) : undefined}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY })
+        }}
+      >
         <div>
+          {pickMode && (
+            <TriCheck
+              cls="row-pick"
+              state={picked ? 'on' : 'off'}
+              locked={locked}
+              label={locked ? '进行中的任务无法删除' : picked ? `取消选择 ${code(t)}` : `选择 ${code(t)}`}
+              title={locked ? '进行中的任务无法删除，请先停止' : undefined}
+              onClick={stop(() => batch.toggle(t))}
+            />
+          )}
           <span class="id num">
             <Hit text={code(t)} q={q} />
           </span>
@@ -411,7 +477,7 @@ export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }
           {PRIORITY[t.priority]}
         </div>
         <div class="dim num">{since(t.updatedAt)}</div>
-        <div class="end">
+        <div class={'end' + (pickMode ? ' pick-dim' : '')}>
           {t.status === 'running' && t.run && (
             <span class="num" style={{ color: 'var(--run)' }}>
               <Elapsed from={t.run.startedAt} />
@@ -444,6 +510,19 @@ export function List({ list, f, x }: { list: TaskView[]; f: Filter; x: Actions }
                 <Status s={s} />
                 {STATUS[s]}
                 <span class="num">{items.length}</span>
+                {pickMode && <span class="grow" />}
+                {pickMode && s !== 'running' && (
+                  <TriCheck
+                    cls="gh-pick"
+                    state={groupState(items, batch.selected)}
+                    label={`全选${STATUS[s]}分组`}
+                    title={`全选「${STATUS[s]}」分组`}
+                    onClick={() => batch.toggleGroup(items)}
+                  >
+                    <span>全选本组</span>
+                  </TriCheck>
+                )}
+                {pickMode && s === 'running' && <span class="pick-tip">进行中不可删除</span>}
               </div>
               {items.map(row)}
             </>

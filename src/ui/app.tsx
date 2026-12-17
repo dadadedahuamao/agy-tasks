@@ -1,22 +1,23 @@
 import { Help } from './help.tsx'
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { Decision, Folder, Meta, Settings, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
+import type { Decision, DeleteResult, Folder, Meta, Settings, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
 import { code, dayKey, monday, recentProjects } from '../shared/util.ts'
-import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
+import { type Anchor, Icon, rectOf, surfaceOpen, TriCheck } from './base.tsx'
 import { Archive } from './drawer.tsx'
 import { type Api, db, env } from './env.ts'
 import { bindImages } from './images.tsx'
-import { Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
+import { Confirm, CONFIRM, type ConfirmType, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { FolderPicker } from './folders.tsx'
 import { FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
-import { Board, EMPTY, type Filter, Inbox, List, matches, Timeline } from './views.tsx'
+import { type BatchSelect, Board, EMPTY, type Filter, Inbox, List, matches, Timeline } from './views.tsx'
 
 export type ModalState =
   | { type: 'new'; init?: Partial<Draft>; schedule?: boolean; browse?: boolean }
   | { type: 'edit'; id: string; init?: Partial<Draft> }
   | { type: 'reject'; id: string; text?: string }
   | { type: 'run' | ConfirmType; id: string }
+  | { type: 'deleteMany'; ids: string[] }
   | { type: 'policy' | 'about' | 'feedback' | 'folder' }
 export interface PopState {
   type: 'project' | 'filter' | 'quick' | 'menu' | 'priority' | 'help'
@@ -68,6 +69,8 @@ export interface Actions {
   dropProject(id: string): void
   theme(v: Theme): void
   sure(type: ConfirmType, t: TaskView): void
+  /** 执行单个或批量删除任务并反馈关联会话清理结果 */
+  remove(ids: string[], batch?: boolean): void
   /** 保存归档设置，支持部分字段增量更新 */
   policy(settings: Partial<Settings>, opts?: { close?: boolean; toast?: string }): void
 }
@@ -154,6 +157,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const [toast, setToast] = useState<Toast | null>(null)
   const [dragging, setDrag] = useState<TaskView | null>(null)
   const [busy, setBusy] = useState(false)
+  const [selectMode, setSelectMode] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
   const [theme, setTheme] = useState<Theme>('auto')
   const [width0, setWidth] = useState(0)
   const root = useRef<HTMLDivElement>(null)
@@ -435,16 +440,41 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     sure: (type, t) => {
       if (type === 'move') return void change('task.archive', t, '已移入归档')
       if (type === 'restore') return void change('task.restore', t, '已恢复到看板')
+      if (type === 'delete') return void x.remove([t.id], false)
       void act(async () => {
-        if (type === 'stop' || type === 'tidy') put(await api.request('task.' + type, { id: t.id }))
-        else {
-          await api.request('task.delete', { id: t.id })
-          setTasks((l) => l.filter((o) => o.id !== t.id))
-        }
+        put(await api.request('task.' + type, { id: t.id }))
         openModal(null)
-        say(type === 'stop' ? '任务已停止' : type === 'tidy' ? '工作树已删除' : '任务已删除')
+        say(type === 'stop' ? '任务已停止' : '工作树已删除')
       })
     },
+    remove: (ids, isBatch = false) =>
+      void act(async () => {
+        if (!ids.length) return
+        const res: DeleteResult =
+          !isBatch && ids.length === 1
+            ? await api.request('task.delete', { id: ids[0] })
+            : await api.request('task.deleteMany', { ids })
+        const gone = new Set(res.deletedIds)
+        setTasks((l) => l.filter((o) => !gone.has(o.id)))
+        if (isBatch) {
+          setSelectMode(false)
+          setSelected([])
+        } else {
+          setSelected((prev) => prev.filter((id) => !gone.has(id)))
+        }
+        openModal(null)
+        const base = res.deletedIds.length === 1 ? '任务已删除' : `已删除 ${res.deletedIds.length} 个任务`
+        if (res.sessionFailures.length) {
+          const skipTip = res.skipped.length ? `，跳过 ${res.skipped.length} 个进行中任务` : ''
+          const failTip = `，但 ${res.sessionFailures.length} 个关联会话未能自动删除（${res.sessionFailures[0]!.message}）`
+          return fail({ message: base + skipTip + failTip })
+        }
+        const parts = [base]
+        if (res.deletedSessions > 0) parts.push(`同步清理 ${res.deletedSessions} 个关联会话`)
+        if (res.retainedSessions > 0) parts.push(`保留 ${res.retainedSessions} 个共享会话`)
+        if (res.skipped.length > 0) parts.push(`跳过 ${res.skipped.length} 个进行中任务`)
+        say(parts.join('，'))
+      }),
     policy: (settings, opts) =>
       void act(async () => {
         applyMeta({ settings: await api.request('settings.save', settings) })
@@ -480,9 +510,25 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     if (wanted.current && !locked) openModal({ type: 'new' })
     wanted.current = false
   }, [phase])
+  /** 退出批量选择模式并清空已勾选任务 */
+  const exitSelectMode = () => {
+    setSelectMode(false)
+    setSelected([])
+  }
+  /** 切换批量选择模式开关 */
+  const toggleSelectMode = () => {
+    if (selectMode) return exitSelectMode()
+    setPop(null)
+    setSelectMode(true)
+  }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (surfaceOpen() || /INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '') || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+      if (e.key === 'Escape' && selectMode) {
+        e.preventDefault()
+        exitSelectMode()
+        return
+      }
       if (e.key === '/' && search.current) {
         e.preventDefault()
         search.current.focus()
@@ -494,7 +540,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [locked])
+  }, [locked, selectMode])
   useEffect(() => {
     if (phase === 'ready' && stage) stage({ x, root: root.current!, setView, setF, setDrawer, setModal, setPop })
   }, [phase])
@@ -503,9 +549,45 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const byId = (id?: string | null) => (id ? tasks.find((t) => t.id === id) : undefined)
   db.recent = useMemo(() => recentProjects(tasks), [tasks])
   const live = useMemo(() => tasks.filter((t) => !t.archivedAt), [tasks])
+  const batchView = view === 'board' || view === 'list'
+  useEffect(() => {
+    const valid = new Set(live.filter((t) => t.status !== 'running').map((t) => t.id))
+    setSelected((prev) => {
+      const next = prev.filter((id) => valid.has(id))
+      return next.length === prev.length ? prev : next
+    })
+  }, [live])
+  useEffect(() => {
+    if (selectMode && (!batchView || readOnly || !live.length)) exitSelectMode()
+  }, [selectMode, batchView, readOnly, live.length])
+  const selectedSet = useMemo(() => new Set(selected), [selected])
+  const batch: BatchSelect = {
+    on: selectMode && batchView && !readOnly,
+    selected: selectedSet,
+    toggle: (item) => {
+      if (item.status === 'running') return x.warn('进行中的任务无法删除，请先停止')
+      setSelected((prev) => (prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]))
+    },
+    toggleGroup: (items) => {
+      const ids = items.filter((item) => item.status !== 'running').map((item) => item.id)
+      if (!ids.length) return
+      setSelected((prev) => {
+        const cur = new Set(prev)
+        const allPicked = ids.every((id) => cur.has(id))
+        if (allPicked) return prev.filter((id) => !ids.includes(id))
+        for (const id of ids) cur.add(id)
+        return [...cur]
+      })
+    }
+  }
   const list = live.filter((t) => matches(t, f))
+  const deletableInList = list.filter((item) => item.status !== 'running')
+  const runningInList = list.length - deletableInList.length
+  const pickedInList = deletableInList.filter((item) => selectedSet.has(item.id)).length
+  const listCheckState: 'off' | 'some' | 'on' = !deletableInList.length || !pickedInList ? 'off' : pickedInList === deletableInList.length ? 'on' : 'some'
   const waits = live.filter((t) => t.status === 'pending')
   const t = modal && 'id' in modal ? byId(modal.id) : undefined
+  const deleteTargets = modal?.type === 'deleteMany' ? modal.ids.flatMap((id) => byId(id) ?? []) : []
   const pt = byId(pop?.id)
   const extra = f.status.length + f.priority.length + (f.updated ? 1 : 0)
   const pName = f.project.length ? (db.projects.find((p) => p.id === f.project[0])?.name ?? '项目已移除') : '全部项目'
@@ -573,8 +655,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     if (live.length)
       return (
         <>
-          {view === 'board' && <Board list={list} f={f} x={x} dragging={dragging} />}
-          {view === 'list' && <List list={list} f={f} x={x} />}
+          {view === 'board' && <Board list={list} f={f} x={x} dragging={dragging} batch={batch} />}
+          {view === 'list' && <List list={list} f={f} x={x} batch={batch} />}
           {view === 'timeline' && <Timeline list={list} week={week} setWeek={setWeek} x={x} />}
           {inbox && <Inbox list={live.filter((t) => matches(t, { ...f, status: [] }))} x={x} />}
         </>
@@ -597,7 +679,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       <span class="tx">归档</span>
     </button>
   )
-  const confirmType = modal && modal.type in CONFIRM ? (modal.type as ConfirmType) : null
+  const confirmType = modal && modal.type !== 'delete' && modal.type in CONFIRM ? (modal.type as ConfirmType) : null
+  const showBatchBar = usable && batch.on
   return (
     <div class={'ot' + width} ref={root}>
       <main class="main">
@@ -625,6 +708,18 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           </div>
           {usable && tools()}
           <div class="acts">
+            {usable && !readOnly && batchView && (
+              <button
+                class={'btn ghost' + (selectMode ? ' on' : '')}
+                data-k="batch"
+                aria-pressed={selectMode}
+                title={selectMode ? '退出批量选择' : '批量选择'}
+                onClick={toggleSelectMode}
+              >
+                <Icon n="list-checks" s />
+                <span class="tx">批量选择</span>
+              </button>
+            )}
             {archive}
             <button class="btn primary" disabled={locked && phase !== 'loading' && phase !== 'slow'} onClick={create}>
               <Icon n="plus" s />
@@ -639,12 +734,47 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           </div>
         )}
         {phase === 'ready' && db.agy.problem && <Trouble busy={busy} onCheck={() => void act(async () => applyMeta(await api.request('refresh')))} />}
+        {showBatchBar && (
+          <div class="batch-bar" role="region" aria-label="批量操作">
+            <div class="batch-l">
+              <TriCheck
+                state={listCheckState}
+                disabled={!deletableInList.length}
+                label="全选当前结果"
+                onClick={() => batch.toggleGroup(list)}
+              >
+                <span>全选当前结果</span>
+              </TriCheck>
+              <span class="batch-sep" aria-hidden="true" />
+              <span class="batch-cnt num">
+                已选 <b>{selectedSet.size}</b> 项
+              </span>
+              {runningInList > 0 && <span class="batch-hint">当前结果含 {runningInList} 项进行中，不可删除</span>}
+            </div>
+            <div class="batch-r">
+              <button type="button" class="btn ghost sm" onClick={exitSelectMode}>
+                退出批量选择
+              </button>
+              <button
+                type="button"
+                class="btn danger-fill sm"
+                disabled={!selectedSet.size || busy}
+                onClick={() => openModal({ type: 'deleteMany', ids: [...selectedSet] })}
+              >
+                <Icon n="trash-2" s />
+                删除所选 ({selectedSet.size})
+              </button>
+            </div>
+          </div>
+        )}
         {body()}
       </main>
       {drawer === 'archive' && <Archive list={tasks.filter((o) => o.archivedAt)} x={x} />}
       {modal?.type === 'new' && <TaskForm key="new" api={api} init={modal.init} schedule={modal.schedule} browse={modal.browse} x={x} />}
       {t && modal?.type === 'edit' && <TaskForm key={t.id} api={api} t={t} init={modal.init} x={x} />}
       {t && modal?.type === 'run' && <RunModal t={t} all={live} x={x} />}
+      {t && modal?.type === 'delete' && <DeleteConfirm targets={[t]} all={tasks} x={x} />}
+      {modal?.type === 'deleteMany' && deleteTargets.length > 0 && <DeleteConfirm targets={deleteTargets} all={tasks} x={x} />}
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       <Help openLink={api.openLink} x={x} modal={modal} pop={pop} say={say} theme={api.embedded ? undefined : theme} />

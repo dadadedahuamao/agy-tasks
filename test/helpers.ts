@@ -41,7 +41,7 @@ export function memory(data = new Map<string, unknown>()): KV & { data: Map<stri
   }
 }
 /** 每个测试使用独立的数据目录和仓库 */
-export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; dir?: string; now?: number; resume?: boolean; outer?: { name: string; roots: string[] }[]; bare?: boolean } = {}) {
+export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; dir?: string; now?: number; resume?: boolean; outer?: { name: string; roots: string[] }[]; bare?: boolean; deleteTalk?: ((id: string) => Promise<boolean>) | null } = {}) {
   const kv = o.kv ?? memory()
   const dir = o.dir ?? temp()
   const world = o.world ?? new World(repo())
@@ -52,6 +52,17 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
   const files = new Map<string, { at: number; open: boolean }>()
   /** 会话归档与取消归档记录 */
   const archivedOps: [string, string][] = []
+  /** 会话删除调用记录 */
+  const deletedOps: string[] = []
+  const talkDelete = {
+    fn:
+      o.deleteTalk === undefined
+        ? async (id: string) => {
+            deletedOps.push(id)
+            return true
+          }
+        : o.deleteTalk
+  }
   const talks: Talks = {
     stamp: async (id) => files.get(id) ?? { at: 1, open: false },
     busy: async (id) => !!files.get(id)?.open,
@@ -63,7 +74,15 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
     unarchive: async (id) => {
       archivedOps.push(['unarchive', id])
       return true
-    }
+    },
+    ...(o.deleteTalk === null
+      ? {}
+      : {
+          delete: async (id: string) => {
+            if (!talkDelete.fn) return false
+            return talkDelete.fn(id)
+          }
+        })
   }
   const store = new Store(kv)
   const s = new Service({ store, dir, connect: connectTo(world), pace: 0.02, now: () => clock.t, post: (e, p) => posts.push([e, p]), talks, outer: async () => o.outer ?? [], reveal: async (f) => void links.push(f) })
@@ -81,5 +100,5 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
     return task(r.task.id)
   }
   const sent = (m: string) => world.log.filter((x: any[]) => x[0] === m).map((x: any[]) => x[1])
-  return { s, store, kv, dir, world, clock, posts, links, files, archivedOps, input, task, go, sent }
+  return { s, store, kv, dir, world, clock, posts, links, files, archivedOps, deletedOps, talkDelete, input, task, go, sent }
 }

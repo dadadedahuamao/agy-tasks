@@ -331,13 +331,23 @@ test('打开改动的文件，不能超出项目', async () => {
   await assert.rejects(s.file(t.id, 'none'), /不存在/)
 })
 
-test('编辑、删除执行中的任务和撤销', async () => {
-  const { s, go, input, posts, world } = await setup()
+test('编辑、进行中任务禁止删除、停止后删除和撤销', async () => {
+  const { s, go, input, posts, world, deletedOps } = await setup()
   const t = await go('慢慢做')
   const { task } = await s.save(input({ id: t.id, title: '新名称', workspaceId: 'other' }))
   assert.deepEqual([task.title, task.workspaceId], ['新名称', world.root], '执行过的任务不换目录')
-  await s.delete(t.id)
+  await assert.rejects(() => s.delete(t.id), /进行中的任务无法删除/)
+  await s.stop(t.id)
+  const delRes = await s.delete(t.id)
   assert.equal(world.open.get(t.run!.thread).size, 0)
+  assert.deepEqual(delRes, {
+    deletedIds: [t.id],
+    skipped: [],
+    deletedSessions: 1,
+    retainedSessions: 0,
+    sessionFailures: []
+  })
+  assert.deepEqual(deletedOps, [t.run!.thread!])
   assert.deepEqual(posts.at(-1), ['removed', { id: t.id }])
   const a = (await s.save(input())).task
   const { undo } = s.accept(a.id)
@@ -411,4 +421,165 @@ test('同步归档会话默认开启，兼容旧配置，且联动 Antigravity �
   s.restore(t.id)
   await wait()
   assert.deepEqual(archivedOps, [])
+})
+
+test('单删与批删均同步删除独占关联会话', async () => {
+  const { s, go, input, store, deletedOps } = await setup()
+  const t1 = await go('任务一')
+  const t2 = await go('任务二')
+  const t3 = await go('任务三')
+  await until(() => t1.status === 'pending' && t2.status === 'pending' && t3.status === 'pending')
+  const todo = (await s.save(input({ title: '未开始任务' }))).task
+
+  // 单删清理独占会话
+  const singleRes = await s.delete(t1.id)
+  assert.deepEqual(singleRes, {
+    deletedIds: [t1.id],
+    skipped: [],
+    deletedSessions: 1,
+    retainedSessions: 0,
+    sessionFailures: []
+  })
+  assert.equal(store.tasks.has(t1.id), false)
+  assert.deepEqual(deletedOps, [t1.run!.thread!])
+
+  // 批删清理多个独占会话以及无会话任务
+  deletedOps.length = 0
+  const batchRes = await s.deleteMany([t2.id, t3.id, todo.id, t2.id])
+  assert.deepEqual(batchRes, {
+    deletedIds: [t2.id, t3.id, todo.id],
+    skipped: [],
+    deletedSessions: 2,
+    retainedSessions: 0,
+    sessionFailures: []
+  })
+  assert.deepEqual(deletedOps, [t2.run!.thread!, t3.run!.thread!])
+  assert.equal(store.tasks.size, 0)
+})
+
+test('共享会话仍被其他活跃或归档任务引用时保留会话，一起删除时仅删除一次', async () => {
+  const { s, go, store, deletedOps } = await setup()
+  const t1 = await go('共享源任务')
+  const t2 = await go('共享活跃副本')
+  const t3 = await go('共享归档副本')
+  await until(() => t1.status === 'pending' && t2.status === 'pending' && t3.status === 'pending')
+  const sharedThread = t1.run!.thread!
+  t2.run!.thread = sharedThread
+  t3.run!.thread = sharedThread
+  s.accept(t3.id)
+  s.archive(t3.id)
+
+  // 删除 t1 时，t2（活跃）与 t3（归档）仍引用该会话，应保留会话
+  const res1 = await s.delete(t1.id)
+  assert.deepEqual(res1, {
+    deletedIds: [t1.id],
+    skipped: [],
+    deletedSessions: 0,
+    retainedSessions: 1,
+    sessionFailures: []
+  })
+  assert.deepEqual(deletedOps, [])
+
+  // 仅删除 t2 时，已归档任务 t3 仍引用该会话，依然保留会话
+  const res2 = await s.delete(t2.id)
+  assert.deepEqual(res2, {
+    deletedIds: [t2.id],
+    skipped: [],
+    deletedSessions: 0,
+    retainedSessions: 1,
+    sessionFailures: []
+  })
+  assert.deepEqual(deletedOps, [])
+
+  // 两个任务共用同一会话且一并批量删除时，只调用一次会话删除
+  const a = await go('合并删除A')
+  const b = await go('合并删除B')
+  await until(() => a.status === 'pending' && b.status === 'pending')
+  const sameThread = a.run!.thread!
+  b.run!.thread = sameThread
+  const res3 = await s.deleteMany([a.id, b.id])
+  assert.deepEqual(res3, {
+    deletedIds: [a.id, b.id],
+    skipped: [],
+    deletedSessions: 1,
+    retainedSessions: 0,
+    sessionFailures: []
+  })
+  assert.deepEqual(deletedOps, [sameThread])
+  assert.equal(store.tasks.has(t3.id), true)
+})
+
+test('批删包含进行中任务时跳过进行中任务并删除其余任务，全部进行中则拒绝', async () => {
+  const { s, go, store, deletedOps } = await setup()
+  const running = await go('慢慢做')
+  const done = await go('很快做完')
+  await until(() => done.status === 'pending')
+  s.accept(done.id)
+
+  // 仅包含进行中任务时直接拒绝
+  await assert.rejects(() => s.deleteMany([running.id]), /进行中的任务无法删除/)
+  assert.equal(store.tasks.has(running.id), true)
+
+  // 混合进行中与可删任务时跳过进行中任务并删除其余任务
+  const res = await s.deleteMany([running.id, done.id])
+  assert.deepEqual(res.deletedIds, [done.id])
+  assert.equal(res.skipped.length, 1)
+  assert.equal(res.skipped[0]!.id, running.id)
+  assert.match(res.skipped[0]!.reason, /进行中的任务无法删除/)
+  assert.equal(res.deletedSessions, 1)
+  assert.deepEqual(deletedOps, [done.run!.thread!])
+  assert.equal(store.tasks.has(running.id), true)
+  assert.equal(store.tasks.has(done.id), false)
+  await s.stop(running.id)
+})
+
+test('删除会话失败或未连接会话服务时任务仍正常删除并汇总错误，且不阻断后续清理', async () => {
+  const { s, go, store, deletedOps, talkDelete } = await setup()
+  const t1 = await go('异常会话任务')
+  const t2 = await go('正常会话任务')
+  const t3 = await go('无凭据会话任务')
+  await until(() => t1.status === 'pending' && t2.status === 'pending' && t3.status === 'pending')
+
+  const thread1 = t1.run!.thread!
+  const thread2 = t2.run!.thread!
+  const thread3 = t3.run!.thread!
+  talkDelete.fn = async (id: string) => {
+    deletedOps.push(id)
+    if (id === thread1) throw new Error('HTTP 500：boom')
+    if (id === thread3) return false
+    return true
+  }
+
+  const res = await s.deleteMany([t1.id, t2.id, t3.id])
+  assert.deepEqual(res.deletedIds, [t1.id, t2.id, t3.id])
+  assert.equal(res.deletedSessions, 1)
+  assert.equal(res.retainedSessions, 0)
+  assert.equal(res.sessionFailures.length, 2)
+  assert.equal(res.sessionFailures[0]!.sessionId, thread1)
+  assert.match(res.sessionFailures[0]!.message, /HTTP 500：boom/)
+  assert.equal(res.sessionFailures[1]!.sessionId, thread3)
+  assert.match(res.sessionFailures[1]!.message, /未连接到 Antigravity 会话服务/)
+  assert.deepEqual(deletedOps, [thread1, thread2, thread3])
+  assert.equal(store.tasks.size, 0)
+
+  // 未注入 talks.delete 时也应降级记录 sessionFailures 而不失败
+  const noDelete = await setup({ deleteTalk: null })
+  const t4 = await noDelete.go('缺少删除实现')
+  await until(() => t4.status === 'pending')
+  const res4 = await noDelete.s.delete(t4.id)
+  assert.deepEqual(res4.deletedIds, [t4.id])
+  assert.equal(res4.deletedSessions, 0)
+  assert.equal(res4.sessionFailures.length, 1)
+  assert.match(res4.sessionFailures[0]!.message, /未连接到 Antigravity 会话服务/)
+})
+
+test('归档任务不删除关联会话', async () => {
+  const { s, go, archivedOps, deletedOps } = await setup()
+  const t = await go('待归档任务')
+  await until(() => t.status === 'pending')
+  s.accept(t.id)
+  s.archive(t.id)
+  await wait()
+  assert.deepEqual(archivedOps, [['archive', t.run!.thread!]])
+  assert.deepEqual(deletedOps, [])
 })

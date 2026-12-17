@@ -87,6 +87,7 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
     'task.archive': (p) => s.archive(p.id),
     'task.restore': (p) => s.restore(p.id),
     'task.delete': (p) => s.delete(p.id),
+    'task.deleteMany': (p) => s.deleteMany(Array.isArray(p.ids) ? p.ids : []),
     'task.undo': (p) => s.undo(p.token),
     'image.put': (p) => s.images.put(p as ImagePart),
     'image.thumb': (p) => s.images.thumb(p.id),

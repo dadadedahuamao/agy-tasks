@@ -16,6 +16,8 @@ export interface Talks {
   archive?(id: string): Promise<boolean>
   /** 调用 Antigravity ConversationService 取消归档指定会话，环境未提供服务地址时返回 false */
   unarchive?(id: string): Promise<boolean>
+  /** 调用 Antigravity ConversationService 删除指定会话，环境未提供服务地址时返回 false */
+  delete?(id: string): Promise<boolean>
 }
 
 /** 通过 Antigravity ConversationService 更新会话的归档标记 */
@@ -35,6 +37,30 @@ async function setConversationArchived(id: string, archived: boolean): Promise<b
   })
   if (!res.ok) {
     const body = (await res.text().catch(() => '')).trim().slice(0, 200)
+    throw new Error(`HTTP ${res.status}${body ? `：${body}` : ''}`)
+  }
+  return true
+}
+
+/** 通过 Antigravity ConversationService 删除指定会话，未提供凭据时返回 false */
+async function deleteConversation(id: string): Promise<boolean> {
+  const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim()
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim()
+  if (!addr || !csrf) return false
+  const res = await fetch(`http://${addr}/product.v1.ConversationService/DeleteConversation`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Connect-Protocol-Version': '1',
+      'x-antigravity-csrf-token': csrf
+    },
+    body: JSON.stringify({ conversationId: id }),
+    signal: AbortSignal.timeout(1e4)
+  })
+  if (res.status === 404) return true
+  if (!res.ok) {
+    const body = (await res.text().catch(() => '')).trim().slice(0, 200)
+    if (/not[_\s-]*found/i.test(body)) return true
     throw new Error(`HTTP ${res.status}${body ? `：${body}` : ''}`)
   }
   return true
@@ -82,5 +108,6 @@ export const talks: Talks = {
     throw new Error(`没有找到终端程序。可以自己运行：agy --conversation ${id}`)
   },
   archive: (id) => setConversationArchived(id, true),
-  unarchive: (id) => setConversationArchived(id, false)
+  unarchive: (id) => setConversationArchived(id, false),
+  delete: (id) => deleteConversation(id)
 }

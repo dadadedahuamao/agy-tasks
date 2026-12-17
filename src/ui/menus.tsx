@@ -234,7 +234,7 @@ export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) 
         </MI>
       )}
       <div class="sep" />
-      <MI icon="trash-2" danger onClick={ask('delete')}>
+      <MI icon="trash-2" danger disabled={s === 'running'} title={s === 'running' ? '进行中的任务无法删除，请先停止' : undefined} onClick={ask('delete')}>
         删除任务
       </MI>
     </Pop>

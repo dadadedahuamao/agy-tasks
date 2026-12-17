@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Access, Agy, Check, Decision, FeedItem, Folder, FolderList, Meta, Model, Msg, Project, Reason, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
+import type { Access, Agy, Check, Decision, DeleteResult, DeleteSessionFailure, DeleteSkipped, FeedItem, Folder, FolderList, Meta, Model, Msg, Project, Reason, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
 import { code, DAY } from '../shared/util.ts'
 import { type Any, type Connect, type Link, MISSING, type Note } from './acp.ts'
 import { browse, clientProjects, isDir, isRepo, norm, reveal, toPath } from './folders.ts'
@@ -1055,16 +1055,150 @@ export class Service {
       this.log(`随任务 ${code(t)} 同步${archived ? '归档' : '取消归档'}会话失败：${textOf(e)}`)
     }
   }
-  delete(id: string) {
-    return this.exclusive(id, async () => {
-      const t = this.need(id)
-      const live = this.lives.get(id)
-      if (live) await this.halt(t, live)
-      this.store.remove(id)
-      void this.cleanImages(this.imagesOf(t))
-      this.d.post('removed', { id })
-      return null
-    })
+  /** 删除单个非进行中任务，并同步清理其独占关联会话 */
+  async delete(id: string): Promise<DeleteResult> {
+    this.writable()
+    const targetId = String(id ?? '').trim()
+    const t = this.need(targetId)
+    if (t.status === 'running' || this.lives.has(targetId)) throw new UserError('进行中的任务无法删除，请先停止', 'conflict')
+    if (this.busy.has(targetId)) throw new UserError('上一步操作还没有完成，请稍候', 'conflict')
+    return this.removeTasks([targetId], true)
+  }
+  /** 批量删除任务并同步清理独占关联会话，自动跳过进行中任务 */
+  async deleteMany(ids: string[]): Promise<DeleteResult> {
+    this.writable()
+    const uniqueIds = [...new Set((Array.isArray(ids) ? ids : []).map((x) => String(x ?? '').trim()).filter(Boolean))]
+    if (!uniqueIds.length) throw new UserError('请选择要删除的任务', 'invalid_params')
+    return this.removeTasks(uniqueIds, false)
+  }
+  /** 统一执行任务删除、引用校验与独占会话清理，不触碰项目代码与工作树 */
+  private async removeTasks(ids: string[], single: boolean): Promise<DeleteResult> {
+    const targets: Task[] = []
+    const skipped: DeleteSkipped[] = []
+    const lockedIds: string[] = []
+
+    try {
+      for (const id of ids) {
+        const t = this.store.tasks.get(id)
+        if (!t) {
+          if (single) throw new UserError('任务已经不存在', 'invalid_params')
+          this.log(`批量删除跳过不存在的任务：${id}`)
+          continue
+        }
+        if (t.status === 'running' || this.lives.has(id)) {
+          if (single) throw new UserError('进行中的任务无法删除，请先停止', 'conflict')
+          skipped.push({ id: t.id, code: code(t), title: t.title, reason: '进行中的任务无法删除，请先停止' })
+          this.log(`批量删除跳过进行中任务：${code(t)}（${t.title}）`)
+          continue
+        }
+        if (this.busy.has(id)) {
+          if (single) throw new UserError('上一步操作还没有完成，请稍候', 'conflict')
+          skipped.push({ id: t.id, code: code(t), title: t.title, reason: '上一步操作还没有完成，请稍候' })
+          this.log(`批量删除跳过操作中的任务：${code(t)}（${t.title}）`)
+          continue
+        }
+        this.busy.add(id)
+        lockedIds.push(id)
+        targets.push(t)
+      }
+
+      if (!targets.length) {
+        if (skipped.length) {
+          const hasRunning = skipped.some((s) => s.reason === '进行中的任务无法删除，请先停止')
+          throw new UserError(hasRunning ? '进行中的任务无法删除，请先停止' : skipped[0]!.reason, 'conflict')
+        }
+        this.log('本次删除无有效目标任务，直接返回空结果')
+        return { deletedIds: [], skipped: [], deletedSessions: 0, retainedSessions: 0, sessionFailures: [] }
+      }
+
+      const deletingIds = new Set(targets.map((t) => t.id))
+      const remainingThreads = new Set<string>()
+      for (const task of this.store.tasks.values()) {
+        if (!deletingIds.has(task.id) && task.run?.thread) remainingThreads.add(task.run.thread)
+      }
+
+      const retainedThreads = new Set<string>()
+      const ownedThreads = new Map<string, string>()
+      for (const t of targets) {
+        const thread = t.run?.thread
+        if (!thread) continue
+        if (remainingThreads.has(thread)) {
+          if (!retainedThreads.has(thread)) {
+            retainedThreads.add(thread)
+            this.log(`保留共享会话 ${thread}（任务 ${code(t)} 删除后仍被其他任务关联）`)
+          }
+        } else if (!ownedThreads.has(thread)) {
+          ownedThreads.set(thread, code(t))
+          this.log(`待清理独占会话 ${thread}（关联任务 ${code(t)}）`)
+        }
+      }
+
+      for (const [token, item] of this.undos) {
+        if (deletingIds.has(item.before.id)) this.undos.delete(token)
+      }
+
+      const deletedIds: string[] = []
+      const removedImages: string[] = []
+      for (const t of targets) {
+        const postTimer = this.posting.get(t.id)
+        if (postTimer) {
+          clearTimeout(postTimer)
+          this.posting.delete(t.id)
+        }
+        const fileTimer = this.filing.get(t.id)
+        if (fileTimer) {
+          clearTimeout(fileTimer)
+          this.filing.delete(t.id)
+        }
+        this.store.remove(t.id)
+        deletedIds.push(t.id)
+        removedImages.push(...this.imagesOf(t))
+        this.d.post('removed', { id: t.id })
+        this.log(`已删除任务：${code(t)}（${t.title}）`)
+      }
+
+      if (removedImages.length) void this.cleanImages([...new Set(removedImages)])
+
+      let deletedSessions = 0
+      const sessionFailures: DeleteSessionFailure[] = []
+      const missingServiceMsg = '未连接到 Antigravity 会话服务，关联会话未自动删除'
+
+      for (const [sessionId, taskCode] of ownedThreads) {
+        if (!this.talks.delete) {
+          this.log(`未配置会话删除能力，跳过清理任务 ${taskCode} 的关联会话：${sessionId}`)
+          sessionFailures.push({ sessionId, taskCode, message: missingServiceMsg })
+          continue
+        }
+        try {
+          const ok = await this.talks.delete(sessionId)
+          if (ok) {
+            deletedSessions++
+            this.log(`已同步删除任务 ${taskCode} 的关联会话：${sessionId}`)
+          } else {
+            this.log(`未检测到 Antigravity 会话服务凭据，未能删除任务 ${taskCode} 的关联会话：${sessionId}`)
+            sessionFailures.push({ sessionId, taskCode, message: missingServiceMsg })
+          }
+        } catch (e) {
+          const message = textOf(e)
+          this.log(`删除任务 ${taskCode} 的关联会话 ${sessionId} 失败：${message}`)
+          sessionFailures.push({ sessionId, taskCode, message })
+        }
+      }
+
+      const result: DeleteResult = {
+        deletedIds,
+        skipped,
+        deletedSessions,
+        retainedSessions: retainedThreads.size,
+        sessionFailures
+      }
+      this.log(
+        `任务删除完成：删除 ${deletedIds.length} 个任务，跳过 ${skipped.length} 个，清理会话 ${deletedSessions} 个，保留共享会话 ${retainedThreads.size} 个，会话清理失败 ${sessionFailures.length} 个`
+      )
+      return result
+    } finally {
+      for (const id of lockedIds) this.busy.delete(id)
+    }
   }
   private imagesOf(t: Partial<Pick<Task, 'images' | 'accept'>>) {
     return [...(t.images ?? []), ...(t.accept ?? []).flatMap((a) => a?.images ?? [])]

@@ -1,6 +1,6 @@
 // 原型：插件界面加演示数据，逐屏展示并可以直接操作。不进入插件产物
 import { render } from 'preact'
-import type { FeedItem, Run, Task, TaskView } from '../shared/types.ts'
+import type { DeleteResult, DeleteSkipped, FeedItem, Run, Task, TaskView } from '../shared/types.ts'
 import { code } from '../shared/util.ts'
 import { App, type Stage } from '../ui/app.tsx'
 import { type Api, env } from '../ui/env.ts'
@@ -67,6 +67,42 @@ const undoable = (t: Task, p: Partial<Task>) => {
   Object.assign(t, { updatedAt: env.now(), ...p })
   return { task: push(t), undo: String(undos.length - 1) }
 }
+/** 演示模式下统一模拟单个或批量删除，校验进行中任务并统计独占与共享会话 */
+function deleteDemoTasks(ids: string[], single: boolean): DeleteResult {
+  const uniqueIds = [...new Set(ids.map((x) => String(x ?? '').trim()).filter(Boolean))]
+  const targets: Task[] = []
+  const skipped: DeleteSkipped[] = []
+  for (const id of uniqueIds) {
+    const t = tasks.find((o) => o.id === id)
+    if (!t) continue
+    if (t.status === 'running') {
+      if (single) throw { code: 'conflict', message: '进行中的任务无法删除，请先停止' }
+      skipped.push({ id: t.id, code: code(t), title: t.title, reason: '进行中的任务无法删除，请先停止' })
+      continue
+    }
+    targets.push(t)
+  }
+  if (!targets.length && skipped.length) throw { code: 'conflict', message: '进行中的任务无法删除，请先停止' }
+  const deletingIds = new Set(targets.map((t) => t.id))
+  const remainingThreads = new Set(tasks.filter((t) => !deletingIds.has(t.id) && t.run?.thread).map((t) => t.run!.thread!))
+  const owned = new Set<string>()
+  const retained = new Set<string>()
+  for (const t of targets) {
+    const thread = t.run?.thread
+    if (!thread) continue
+    if (remainingThreads.has(thread)) retained.add(thread)
+    else owned.add(thread)
+  }
+  tasks = tasks.filter((t) => !deletingIds.has(t.id))
+  for (const id of deletingIds) handlers.get('removed')?.({ id })
+  return {
+    deletedIds: [...deletingIds],
+    skipped,
+    deletedSessions: owned.size,
+    retainedSessions: retained.size,
+    sessionFailures: []
+  }
+}
 let no = 35
 const calls: Record<string, (v: any) => unknown> = {
   snapshot: () => {
@@ -120,7 +156,8 @@ const calls: Record<string, (v: any) => unknown> = {
   'task.reopen': (v) => undoable(need(v.id), { status: 'todo', reason: undefined, doneAt: undefined, run: undefined }),
   'task.archive': (v) => undoable(need(v.id), { archivedAt: env.now() }),
   'task.restore': (v) => ({ task: push(Object.assign(need(v.id), { archivedAt: undefined })) }),
-  'task.delete': (v) => void tasks.splice(tasks.indexOf(need(v.id)), 1),
+  'task.delete': (v) => deleteDemoTasks([v.id], true),
+  'task.deleteMany': (v) => deleteDemoTasks(Array.isArray(v.ids) ? v.ids : [], false),
   'task.undo': (v) => {
     const t = undos[v.token]!
     tasks[tasks.findIndex((o) => o.id === t.id)] = t
