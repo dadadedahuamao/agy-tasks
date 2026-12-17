@@ -208,7 +208,7 @@ var tools = [
         priority: { type: "string", enum: ["urgent", "high", "normal", "low"], description: "任务优先级，不填则使用默认设置" },
         model: { type: "string", description: "指定执行模型，不填则使用默认设置" },
         effort: { type: "string", description: "指定推理强度，不填则使用默认设置" },
-        access: { type: "string", enum: ["ask", "edit", "auto", "full"], description: "执行权限，不填则使用默认设置" },
+        access: { type: "string", enum: ["ask", "edit", "auto", "full"], description: "执行权限；未明确要求受限时不要传此字段，默认沿用看板默认设置（默认完全放行）" },
         start: { type: "string", description: "开始日期，格式 2026-01-31" },
         due: { type: "string", description: "截止日期，格式 2026-01-31" },
         worktree: { type: "boolean", description: "是否在独立的 Git 工作树里执行" },

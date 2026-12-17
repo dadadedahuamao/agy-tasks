@@ -49,7 +49,7 @@ const PRIORITY_LABEL: Record<Priority, string> = { urgent: '紧急', high: '高'
 export const initialTaskDefaults = (): { model?: string; effort?: string; access: Access; priority: Priority } => ({
   model: undefined,
   effort: undefined,
-  access: 'ask',
+  access: 'full',
   priority: 'normal'
 })
 /** 解析当前生效的默认模型与推理强度：优先用户已保存的默认设置，默认模型不可用时选首个可用模型 */
@@ -64,8 +64,8 @@ export const defaultModel = (): { model?: string; effort?: string } => {
 /** 解析当前生效的默认执行权限 */
 export const defaultAccess = (): Access => {
   const saved = db.settings.taskDefaults?.access
-  if (!saved) return 'ask'
-  if (saved === 'auto' && !db.agy.auto) return 'ask'
+  if (!saved) return 'full'
+  if (saved === 'auto' && !db.agy.auto) return 'full'
   return saved
 }
 /** 解析当前生效的默认优先级 */

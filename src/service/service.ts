@@ -467,7 +467,7 @@ export class Service {
     const common = {
       title, desc: String(v.desc ?? '').trim().slice(0, 2e4), images: this.pics(v.images, 9), accept: this.checks(v.accept),
       priority: PRIORITY.includes(v.priority) ? v.priority : ('normal' as const), model: v.model || undefined, effort: v.effort || undefined,
-      access: Object.hasOwn(MODE, v.access) ? v.access : ('ask' as const), start: v.start || undefined, due: v.due || undefined
+      access: Object.hasOwn(MODE, v.access) ? v.access : ('full' as const), start: v.start || undefined, due: v.due || undefined
     }
     // 执行过的任务不能再换项目和目录
     if (old && old.status !== 'todo') return { task: this.view(this.touch(Object.assign(old, common))) }
@@ -814,6 +814,16 @@ export class Service {
   private asked(t: Task, live: Live, n: Note) {
     const a = toRequest(n.method, n.params ?? {}, `${live.run.startedAt.toString(36)}:${live.turn}:${n.id}`, live.run.path)
     if (!a) return live.link.refuse(n.id!)
+    // 完全放行模式下自动放行所有权限审批请求，仅保留向用户提问类请求
+    if (t.access === 'full' && a.request.kind !== 'question' && a.decide) {
+      const reply = a.decide(a.request.always ? 'always' : 'allow')
+      queueMicrotask(() => {
+        if (!live.over) live.link.answer(n.id!, reply)
+      })
+      pushFeed(live.run, { at: this.now(), kind: 'reply', text: '已按完全放行自动通过', detail: this.what(a) })
+      this.touch(t, true)
+      return
+    }
     const item = { ...a, rpc: n.id! }
     if (live.asked) live.queue.push(item)
     else this.show(t, live, item)

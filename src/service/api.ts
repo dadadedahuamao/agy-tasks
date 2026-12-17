@@ -154,7 +154,7 @@ function modelFor(s: Service, defaults: TaskDefaults | undefined, requested: { m
   return { model, effort }
 }
 
-/** 解析本次建单的执行权限，优先显式传参，否则使用默认设置并在账号不支持 auto 时回退 */
+/** 解析本次建单的执行权限，优先显式传参，否则使用默认设置（未配置或在账号不支持 auto 时回退完全放行） */
 function accessFor(s: Service, defaults: TaskDefaults | undefined, requested?: string): Access {
   const pick = (val?: string): Access | undefined => {
     if (!val || !ACCESS_SET.has(val as Access)) return undefined
@@ -162,7 +162,7 @@ function accessFor(s: Service, defaults: TaskDefaults | undefined, requested?: s
     if (a === 'auto' && !s.agy.auto) return undefined
     return a
   }
-  return pick(requested?.trim()) ?? pick(defaults?.access) ?? 'ask'
+  return pick(requested?.trim()) ?? pick(defaults?.access) ?? 'full'
 }
 
 /** 供会话工具调用创建任务，支持路径、项目名及当前会话项目占位回退，未指定项自动应用默认设置 */

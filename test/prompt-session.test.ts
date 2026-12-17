@@ -74,3 +74,25 @@ test('空需求、项目错配或失效图片不启动会话，发送失败不�
   assert.equal(s.running, 0)
   await s.dispose()
 })
+
+test('未配置默认设置时提示词建单与工具建单默认完全放行，且完全放行下权限请求自动通过', async () => {
+  const { s, store, world, input, posts } = await setup()
+  const api = makeApi(s, new Feed())
+  const { projectId, workspaceId } = input()
+
+  // 未配置 taskDefaults 时，tool.create 默认采用 full 权限
+  await api('tool.create', { title: '默认放行任务', project: world.root, run: false })
+  const created = [...store.tasks.values()].find((t) => t.title === '默认放行任务')!
+  assert.equal(created.access, 'full')
+
+  // 未配置 taskDefaults 时，prompt.start 默认以完全放行模式启动，遇到权限请求自动放行不挂起
+  const res = await api('prompt.start', { projectId, workspaceId, images: [], status: '执行中', request: '需要授权\n批量建单' }) as { thread: string }
+  assert.ok(res.thread)
+  const thread = world.threads.get(res.thread)
+  assert.deepEqual([thread.full, thread.mode], [true, 'default'])
+  await until(() => !s.running)
+  assert.deepEqual((await api('snapshot', {}) as any).promptRequests, [])
+  assert.ok(!posts.some(([k, v]) => k === 'promptRequests' && v.length > 0))
+
+  await s.dispose()
+})
