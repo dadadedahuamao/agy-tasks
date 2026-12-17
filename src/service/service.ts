@@ -5,9 +5,10 @@ import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Access, Agy, Check, Decision, DeleteResult, DeleteSessionFailure, DeleteSkipped, FeedItem, Folder, FolderList, Meta, Model, Msg, Project, Reason, Run, Settings, Snapshot, Task, TaskDefaults, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
+import type { Access, Agy, Check, Decision, DeleteResult, DeleteSessionFailure, DeleteSkipped, FeedItem, Folder, FolderList, Meta, Model, Msg, Opened, Project, Reason, Run, Settings, Snapshot, Task, TaskDefaults, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
 import { code, DAY } from '../shared/util.ts'
 import { type Any, type Connect, type Link, MISSING, type Note } from './acp.ts'
+import { type Client, ClientGone, type Hello, type TalkState, Track } from './client.ts'
 import { browse, clientProjects, isDir, isRepo, norm, reveal, toPath } from './folders.ts'
 import * as gitApi from './git.ts'
 import { Images } from './images.ts'
@@ -21,7 +22,7 @@ export interface Deps {
   store: Store
   connect: Connect
   /** 推送变化给界面 */
-  post: (event: 'promptRequests' | 'task' | 'removed' | 'meta' | 'notice', payload: unknown) => void
+  post: (event: 'promptRequests' | 'task' | 'removed' | 'meta' | 'notice' | 'jump', payload: unknown) => void
   /** 数据目录，图片和新建的工作树放在里面 */
   dir: string
   log?: (m: string) => void
@@ -29,7 +30,9 @@ export interface Deps {
   git?: typeof gitApi
   talks?: Talks
   /** 读取客户端里的项目 */
-  outer?: typeof clientProjects
+  outer?: () => Promise<{ name: string; roots: string[] }[]>
+  /** Antigravity 客户端里的会话 */
+  client?: Client
   /** 在文件管理器里显示文件 */
   reveal?: (file: string) => Promise<void>
   /** 等待时间的倍率，测试时缩短 */
@@ -80,6 +83,10 @@ const PEEK_GAP = 8e3
 const ARCHIVE_RETRY = 6e4
 const ARCHIVE_RETRY_SLOW = 30 * 6e4
 const ARCHIVE_GIVE_UP = 7 * DAY
+/** 客户端退出多久后，把还在客户端里执行的任务当作中断 */
+const CLIENT_LOST = 6e4
+/** 刚发出消息时客户端可能还没有开始处理，这段时间里空闲不算结束 */
+const CLIENT_START = 8e3
 /** 四种权限对应 agy 的模式。完全放行还要在启动时指定 */
 const MODE: Record<Access, string> = { ask: 'default', edit: 'accept-edits', auto: 'auto', full: 'default' }
 const PRIORITY = ['urgent', 'high', 'normal', 'low']
@@ -126,6 +133,13 @@ export class Service {
   private seen?: { path: string; at: number }[]
   private seenAt = 0
   private seeing?: Promise<void>
+  /** 客户端会话已经读到的内容，按任务编号存放 */
+  private tracks = new Map<string, Track>()
+  private following = false
+  /** 最近一次确认客户端开着的时间 */
+  private clientAt = 0
+  /** 最近一次向客户端会话发出消息的时间 */
+  private toldAt = new Map<string, number>()
 
   constructor(d: Deps) {
     this.d = d
@@ -147,6 +161,31 @@ export class Service {
   /** 正在执行或正在处理的数量。不为零时后台不能退出 */
   get running() {
     return this.lives.size + this.busy.size
+  }
+  /** 记下客户端的连接信息。第一次连接后，任务固定在客户端会话里执行 */
+  hello(v: Hello) {
+    const { client } = this.d
+    if (!client) return
+    client.hello(v)
+    if (!client.on) return
+    this.clientAt = this.now()
+    const page = client.page || !!this.store.client?.page
+    if (!this.store.client || this.store.client.page !== page) {
+      this.store.client = { page }
+      this.store.saveMeta()
+      this.log('任务改为在 Antigravity 客户端会话里执行' + (page ? '，可以从看板跳转到会话' : ''))
+    }
+    this.postMeta()
+  }
+  /** 可用的客户端。从没有连接过时返回空，按命令行的方式执行；连接过但现在没有打开时说明原因 */
+  private clientOr(): Client | undefined {
+    if (this.d.client?.on) return this.d.client
+    if (this.d.client && this.store.client) throw new UserError(new ClientGone().message, 'conflict')
+    return undefined
+  }
+  /** 客户端左侧栏里的会话名称，带上任务编号方便查找 */
+  private talkTitle(t: Task) {
+    return `${code(t)} ${t.title}`
   }
 
   /** resume 表示接管意外退出的后台，接着执行被打断的任务 */
@@ -361,7 +400,8 @@ export class Service {
     this.seenAt = this.now()
   }
   meta(): Meta {
-    return { projects: this.projects, workspaces: this.workspaces, agy: this.agy, settings: this.store.settings }
+    const client = this.d.client?.on ? 'on' : this.store.client ? 'off' : undefined
+    return { projects: this.projects, workspaces: this.workspaces, agy: this.agy, settings: this.store.settings, ...(client ? { client } : {}) }
   }
   async snapshot(where = 'page'): Promise<Omit<Snapshot, 'seq'>> {
     // 已有上次的结果时先用着，读到变化后再推送
@@ -381,8 +421,8 @@ export class Service {
   view(t: Task): TaskView {
     const { run: r, ...rest } = t
     if (!r) return rest
-    const { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside } = r
-    return { ...rest, branch: r.branch, path: r.path, run: { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside } }
+    const { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside, client } = r
+    return { ...rest, branch: r.branch, path: r.path, run: { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside, client } }
   }
   detail(id: string): TaskDetail {
     const r = this.need(id).run
@@ -471,6 +511,19 @@ export class Service {
     this.log(`已将任务 ${code(t)} 绑定到已有 agy 会话：${sessionId}（状态：${t.status}${t.reason ? `/${t.reason}` : ''}）`)
     return this.view(t)
   }
+  /** 绑定客户端里的会话，只读取进度，不发送消息 */
+  private async attachClient(t: Task, w: Workspace, sessionId: string, client: Client): Promise<TaskView> {
+    const now = this.now()
+    const run: Run = { branch: w.branch, path: w.path, thread: sessionId, client: true, outside: true, startedAt: now, reported: true, now: '正在读取会话', calls: [], feed: [], files: [], messages: [] }
+    run.base = await this.git.head(w.path)
+    pushFeed(run, { at: now, kind: 'start', text: '关联客户端会话', detail: run.branch || run.path })
+    Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined, run })
+    this.touch(t)
+    const state = (await client.list()).get(sessionId)
+    if (state) await this.track(t, run, state, client).catch((e) => this.log('读取客户端会话失败：' + textOf(e)))
+    this.log(`已将任务 ${code(t)} 绑定到客户端会话：${sessionId}`)
+    return this.view(t)
+  }
   /** 创建或更新任务；创建时传入 sessionId 可直接绑定已有 agy 会话而不启动新会话 */
   async save(v: TaskInput): Promise<{ task: TaskView; error?: string }> {
     this.writable()
@@ -483,7 +536,13 @@ export class Service {
       access: Object.hasOwn(MODE, v.access) ? v.access : ('full' as const), start: v.start || undefined, due: v.due || undefined
     }
     // 执行过的任务不能再换项目和目录
-    if (old && old.status !== 'todo') return { task: this.view(this.touch(Object.assign(old, common))) }
+    if (old && old.status !== 'todo') {
+      const renamed = old.title !== title
+      this.touch(Object.assign(old, common))
+      // 左侧栏里的会话名称跟着任务一起改，客户端没有打开时不影响保存
+      if (renamed && old.run?.client && old.run.thread) void this.d.client?.rename(old.run.thread, this.talkTitle(old)).catch((e) => this.log('修改会话名称失败：' + textOf(e)))
+      return { task: this.view(old) }
+    }
 
     const at = () => this.workspaces.find((x) => x.id === v.workspaceId)
     if (!at()) await this.refresh()
@@ -494,7 +553,7 @@ export class Service {
     if (old) return { task: this.view(this.touch(Object.assign(old, extra))) }
 
     const rawSessionId = typeof v.sessionId === 'string' ? v.sessionId.trim() : ''
-    let attached: { sessionId: string; stamp: { at: number; open: boolean } } | undefined
+    let attached: { sessionId: string; stamp?: { at: number; open: boolean } } | undefined
     if (rawSessionId) {
       const sessionId = Service.normalizeSessionId(rawSessionId)
       if (!sessionId) throw new UserError('请提供有效的 agy 会话编号', 'invalid_params')
@@ -502,8 +561,9 @@ export class Service {
         (x) => !x.archivedAt && (x.status === 'running' || x.status === 'pending') && x.run?.thread === sessionId
       )
       if (conflict) throw new UserError(`该会话已关联到任务 ${code(conflict)}`, 'conflict')
-      const stamp = await this.talks.stamp(sessionId)
-      if (!stamp) throw new UserError('未找到指定的 agy 会话，请确认会话编号是否正确', 'invalid_params')
+      const inClient = this.d.client?.on && (await this.d.client.list().catch(() => new Map<string, TalkState>())).has(sessionId)
+      const stamp = inClient ? undefined : await this.talks.stamp(sessionId)
+      if (!stamp && !inClient) throw new UserError('未找到指定的 agy 会话，请确认会话编号是否正确', 'invalid_params')
       attached = { sessionId, stamp }
     }
 
@@ -512,6 +572,7 @@ export class Service {
     const t = { id: `t${no}-${now.toString(36)}`, no, status: 'todo', createdAt: now, updatedAt: now, ...extra } as Task
     this.store.tasks.set(t.id, t)
     if (attached) {
+      if (!attached.stamp) return { task: await this.attachClient(t, w!, attached.sessionId, this.d.client!) }
       return { task: await this.attachExistingSession(t, w!, attached.sessionId, attached.stamp) }
     }
     this.touch(t)
@@ -545,18 +606,39 @@ export class Service {
       this.busy.delete(id)
     }
   }
-  /** 交给 agy 的任务说明。图片随消息一起发送，正文里按顺序编号 */
-  brief(t: Task) {
+  /** 交给 agy 的任务说明。图片在正文里按顺序编号，随消息一起发送，客户端会话改为在末尾列出文件位置 */
+  brief(t: Task, inClient = false) {
     const pics: string[] = []
     const label = (ids: string[]) => ids.map((id) => `图片 ${pics.push(id)}`).join('、')
     const parts = [t.title]
     if (t.desc) parts.push(t.desc)
     if (t.images?.length) parts.push(`任务图片：${label(t.images)}`)
     if (t.accept.length) parts.push('验收标准：\n' + t.accept.map((a, i) => `${i + 1}. ${a.text}${a.images?.length ? `（见${label(a.images)}）` : ''}`).join('\n'))
-    if (pics.length) parts.push(`随消息附上了 ${pics.length} 张图片，按上面的编号排列。它们是需求的一部分。`)
+    if (pics.length) parts.push(inClient ? `${pics.length} 张图片的文件位置列在最后，编号和上面一致。它们是需求的一部分。` : `随消息附上了 ${pics.length} 张图片，按上面的编号排列。它们是需求的一部分。`)
     parts.push('完成后请用几句话说明改了什么、怎么验证的。如果需要我做决定，请直接提问并等待我的回复。')
     parts.push(`只有全部要求都做完并验证过，才在回复的最后单独写一行「${DONE_MARK}」。只完成了其中一步，或者还要等我确认才能继续时，不要写这一行。`)
     return { text: parts.join('\n\n'), pics }
+  }
+  /** 客户端会话的消息只能是文字，图片改为写明本机位置，由 agy 自己查看 */
+  private withFiles(text: string, pics: string[]) {
+    if (!pics.length) return text
+    return `${text}\n\n图片文件在本机，请先逐张查看：\n${pics.map((id, i) => `图片 ${i + 1}：${this.images.file(id)}`).join('\n')}`
+  }
+  /** 客户端的模型编号包含推理强度，没有指定强度时用这个模型的默认强度查找 */
+  private async modelsIn(client: Client, id?: string, effort?: string): Promise<string[]> {
+    if (!id) return []
+    const m = this.agy.models.find((x) => x.id === id)
+    return client.pick({ id, name: m?.name, effort: effort || m?.effort || undefined })
+  }
+  /** 在客户端里新建会话并开始执行，返回会话编号。会话显示在左侧栏对应的项目下面 */
+  private async startInClient(client: Client, v: { title: string; path: string; text: string; model?: string; effort?: string }) {
+    // 没有指定模型时先用看板里显示的默认模型，客户端没有它就用客户端自己的默认值
+    const models = v.model ? await this.modelsIn(client, v.model, v.effort) : [...(await this.modelsIn(client, this.agy.model, v.effort ?? this.agy.effort)), '']
+    if (v.model && !models.length) throw new UserError('客户端里没有这个模型，请编辑任务换一个模型')
+    const project = await client.project(v.path)
+    const id = await client.create({ title: v.title, project, models, text: v.text })
+    this.log(`已在客户端新建会话：${id}（${v.title}）`)
+    return id
   }
   private async input(text: string, pics: string[] = []) {
     const images = await Promise.all(pics.map((id) => this.images.load(id)))
@@ -591,16 +673,17 @@ export class Service {
     return session.sessionId
   }
 
-  /** 在已登记的工作区启动独立会话，复用任务执行的连接生命周期和人工授权通道 */
-  async startPrompt(v: PromptInput, defaults: { model?: string; effort?: string; access: Access }) {
+  /** 在已登记的工作区启动独立会话。连接过客户端时在客户端里新建并跳转，direct 表示由当前页面自己跳转；否则复用任务执行的连接生命周期和人工授权通道 */
+  async startPrompt(v: PromptInput, defaults: { model?: string; effort?: string; access: Access }, direct = false) {
     this.writable()
     if (!Array.isArray(v.images) || !v.images.every(Images.valid)) throw new UserError('图片编号无效，请重新添加图片')
     if (typeof v.request !== 'string' || (!v.request.trim() && !v.images.length)) throw new UserError('请填写需求或添加图片')
     if (v.status !== '执行中' && v.status !== '待执行') throw new UserError('请选择建单状态')
     const w = this.workspaces.find((item) => item.id === v.workspaceId && item.projectId === v.projectId)
     if (!w) throw new UserError('项目或工作区已不可用，请重新选择项目')
+    const client = this.clientOr()
     const agent = this.agy
-    if (!agent.ready && agent.problem) throw new UserError(agent.problem)
+    if (!client && !agent.ready && agent.problem) throw new UserError(agent.problem)
     for (const image of v.images) {
       const file = await stat(this.images.file(image)).catch(() => null)
       if (!file?.isFile() || !file.size) throw new UserError('图片已失效，请重新添加')
@@ -609,6 +692,13 @@ export class Service {
     const now = this.now()
     const projectName = this.projects.find((p) => p.id === w.projectId)?.name ?? w.name
     const text = buildPromptText({ projectName, projectPath: cwd, status: v.status, request: v.request, imageCount: v.images.length })
+    if (client) {
+      this.log(`正在客户端启动建单会话：${projectName}，${v.status}，图片 ${v.images.length} 张`)
+      const thread = await this.startInClient(client, { title: `提示词建单 ${cut(v.request.replace(/\s+/g, ' ').trim(), 30)}`.trim(), path: cwd, text: this.withFiles(text, v.images), ...defaults }).catch((e) => {
+        throw e instanceof UserError ? e : new UserError('启动建单会话失败：' + textOf(e))
+      })
+      return { thread, ...this.jump(thread, direct) }
+    }
     // 临时对象只供本轮消息和请求处理使用，不占用任务编号、不保存、不参与看板统计
     const t: Task = {
       id: 'prompt:' + randomUUID(), no: 0, title: '提示词建单', desc: '', accept: [],
@@ -643,6 +733,8 @@ export class Service {
       if (!at()) await this.refresh()
       const w = at()
       if (!w) throw new UserError(t.status === 'todo' ? '项目目录已经不存在，请编辑任务重新选择' : '项目目录已经不存在，可以移回「未开始」后重新选择')
+      const client = this.clientOr()
+      if (client) return this.runInClient(t, w, mode, client)
       if (!this.agy.ready && this.agy.problem) throw new UserError(this.agy.problem)
       let tree: gitApi.Tree | undefined
       if (mode === 'new') {
@@ -672,6 +764,26 @@ export class Service {
       }
       return this.view(this.touch(t))
     })
+  }
+  /** 在客户端会话里执行任务，之后由 follow 读取进度。没有建成会话时任务保持原状 */
+  private async runInClient(t: Task, w: Workspace, mode: 'here' | 'new', client: Client) {
+    if (mode === 'new') throw new UserError('在客户端会话里执行时还不能新建工作树，请选择「项目目录」')
+    const run: Run = { branch: w.branch, path: w.path, client: true, outside: true, startedAt: this.now(), now: '正在思考', calls: [], feed: [], files: [], messages: [] }
+    run.base = await this.git.head(w.path)
+    run.baseline = this.git.baselineOf((await this.git.changes(w.path, run.base)) ?? [])
+    const { text, pics } = this.brief(t, true)
+    try {
+      run.thread = await this.startInClient(client, { title: this.talkTitle(t), path: w.path, text: this.withFiles(text, pics), model: t.model, effort: t.effort })
+    } catch (e) {
+      this.log(`任务 ${code(t)} 在客户端启动失败：${textOf(e)}`)
+      if (e instanceof UserError) throw e
+      throw new UserError('客户端启动会话失败：' + textOf(e))
+    }
+    pushFeed(run, { at: run.startedAt, kind: 'start', text: '在客户端新建会话', detail: run.branch || run.path })
+    this.tracks.delete(t.id)
+    this.toldAt.set(t.id, this.now())
+    Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined, run })
+    return this.view(this.touch(t))
   }
   /** 启动任务或独立建单会话的一轮，保留授权通道，发送失败时恢复原状态 */
   private async begin(t: Task, run: Run, link: Link, text: string, pics: string[] = [], isPrompt = false) {
@@ -900,6 +1012,7 @@ export class Service {
     return this.exclusive(id, async () => {
       const t = this.need(id)
       const live = this.lives.get(id)
+      if (t.run?.client) throw new UserError('任务在客户端会话里执行，请打开会话后停止')
       if (t.run?.outside) throw new UserError('这一轮在终端里进行，请到终端窗口里停止')
       // 后台重启等情况下，任务可能已经没有对应的执行
       if (live) await this.halt(t, live)
@@ -932,6 +1045,8 @@ export class Service {
         pushFeed(r, { at: this.now(), kind: 'reply', text: '你补充了要求', detail: cut(msg, 160) })
         return this.view(this.touch(t))
       }
+      const client = r.client || !live ? this.clientOr() : undefined
+      if (client) return this.replyInClient(t, r, msg, as, client)
       // 两个窗口同时写一个会话，内容会互相丢失
       if (r.outside || (await this.talks.busy(r.thread))) throw new UserError('这个会话正在终端里打开。请在终端里回复，或者关闭那个窗口后再从这里回复。', 'conflict')
       const before = r.now
@@ -965,6 +1080,142 @@ export class Service {
       }
     })
   }
+  /* ---------- 客户端里的会话 ---------- */
+  /** 在客户端会话里继续，以前的命令行会话先转到客户端 */
+  private async replyInClient(t: Task, r: Run, msg: string, as: string, client: Client) {
+    try {
+      await this.moveToClient(t, r, client)
+      const [model] = await this.modelsIn(client, t.model, t.effort)
+      await client.send(r.thread!, [...(r.unsent ?? []), msg].join('\n\n'), model)
+    } catch (e) {
+      throw e instanceof UserError ? e : new UserError('发送失败：' + textOf(e))
+    }
+    r.unsent = undefined
+    this.toldAt.set(t.id, this.now())
+    ;(r.messages ??= []).push({ role: 'user', text: cut(msg, 4000) })
+    pushFeed(r, { at: this.now(), kind: 'reply', text: as, detail: cut(msg, 160) })
+    Object.assign(r, { outside: true, endedAt: undefined, ask: undefined, mark: undefined, now: '正在处理你的回复' })
+    Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined })
+    return this.view(this.touch(t))
+  }
+  /** 把任务以前的命令行会话转成客户端会话，任务状态不变 */
+  private async moveToClient(t: Task, r: Run, client: Client) {
+    if (r.client) return
+    if (await this.talks.busy(r.thread!)) throw new UserError('这个会话正在别的窗口里打开，请先关闭那个窗口')
+    await client.adopt(r.thread!)
+    const state = (await client.list()).get(r.thread!)
+    Object.assign(r, { client: true, outside: undefined, seen: state?.steps, mark: state && this.markOf(state) })
+    await client.rename(r.thread!, this.talkTitle(t)).catch((e) => this.log('修改会话名称失败：' + textOf(e)))
+    this.log(`任务 ${code(t)} 的会话已转到客户端：${r.thread}`)
+    this.touch(t, true)
+  }
+  /** 让客户端里的看板页面跳转，direct 表示请求就来自这个页面，由它自己跳转。没有页面时返回未发送，由界面提示到左侧栏查找 */
+  private jump(conversation: string, direct: boolean): Opened {
+    const sent = direct || !!this.d.client?.page
+    if (sent && !direct) this.d.post('jump', { conversation, at: this.now() })
+    return { conversation, sent }
+  }
+  private markOf = (s: TalkState) => `${s.steps}:${s.running}:${s.waiting}`
+  /** 读取客户端会话的进度，用户直接在会话里继续时也会发现。客户端退出一段时间后，把执行中的任务标为中断 */
+  async follow() {
+    const { client } = this.d
+    if (!client || this.following || this.store.readOnly) return
+    const list = [...this.store.tasks.values()].filter((t) => t.run?.client && t.run.thread && !t.archivedAt && !this.busy.has(t.id))
+    this.postMeta()
+    if (client.on) this.clientAt = this.now()
+    if (!list.length) return
+    this.following = true
+    try {
+      if (!client.on) {
+        this.clientAt ||= this.now()
+        if (this.now() - this.clientAt < CLIENT_LOST * this.pace) return
+        for (const t of list.filter((t) => t.status === 'running')) {
+          // 重新连接后按会话的实际内容再判断一次
+          Object.assign(t.run!, { mark: '', outside: undefined })
+          this.pend(t, 'lost', 'Antigravity 客户端已经关闭，执行中断。会话仍然保留，重新打开客户端后可以继续。', { kind: 'fail', text: '客户端已关闭' })
+          this.log(`客户端已关闭，任务 ${code(t)} 中断`)
+        }
+        return
+      }
+      const states = await client.list()
+      for (const t of list) {
+        const r = t.run!
+        const state = states.get(r.thread!)
+        if (!state) {
+          if (t.status === 'running' && this.now() - (this.toldAt.get(t.id) ?? r.startedAt) > CLIENT_START * this.pace) {
+            r.outside = undefined
+            this.pend(t, 'lost', '客户端里已经没有这个会话，可以重新执行。', { kind: 'fail', text: '会话已被删除' })
+          }
+          continue
+        }
+        const idle = !state.running && !state.waiting
+        if (idle && r.mark === this.markOf(state)) continue
+        // 刚转到客户端的会话，只记下现在的状态，不改变任务原来的结果
+        if (idle && r.mark === undefined && t.status !== 'running') {
+          Object.assign(r, { mark: this.markOf(state), seen: state.steps })
+          this.touch(t, true)
+          continue
+        }
+        await this.track(t, r, state, client).catch((e) => this.log(`读取任务 ${code(t)} 的客户端会话失败：${textOf(e)}`))
+      }
+    } catch (e) {
+      this.log('读取客户端会话失败：' + textOf(e))
+    } finally {
+      this.following = false
+    }
+  }
+  /** 按会话的最新内容更新任务：执行中更新进度，停下后判断结果 */
+  private async track(t: Task, r: Run, state: TalkState, client: Client) {
+    let track = this.tracks.get(t.id)
+    if (!track) this.tracks.set(t.id, (track = new Track()))
+    await track.sync(client, r.thread!, state.steps)
+    // 读取期间任务可能已经重新执行或被删除
+    if (t.run !== r || this.store.tasks.get(t.id) !== t || this.busy.has(t.id)) return
+    const steps = track.list.filter((s) => !!s)
+    const out = replay(steps.flatMap((s) => (s.update ? [s.update] : [])), r.path)
+    const raw = steps.findLast((s) => s.error || s.update)?.error
+    const error = raw && signedOut({ message: raw }) ? 'Antigravity 客户端的登录已经失效，请在客户端里重新登录后继续。' : raw
+    r.messages = out.messages
+    let changed = false
+    for (const s of steps.slice(Math.min(r.seen ?? 0, steps.length))) {
+      const a = s.update?.sessionUpdate === 'tool_call' && describe(s.update, r.path)
+      if (!a) continue
+      addActivity(r, a, s.at || this.now())
+      if (a.kind === 'edit') this.note(r, s.update)
+      if (a.kind === 'edit' || a.kind === 'run') changed = true
+    }
+    r.seen = steps.length
+    if (changed) this.queueFiles(t)
+    if (state.running || state.waiting) {
+      if (t.status !== 'running') pushFeed(r, { at: this.now(), kind: 'reply', text: '你在客户端会话里继续了任务' })
+      Object.assign(r, { outside: true, endedAt: undefined, ask: undefined, mark: undefined, now: this.nowIn(steps, state, r) })
+      const moved = t.status !== 'running'
+      Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined })
+      this.touch(t, !moved)
+      return
+    }
+    const last = steps.at(-1)
+    // 消息刚发出去，客户端还没有开始处理
+    const told = Math.max(this.toldAt.get(t.id) ?? 0, r.startedAt)
+    if (t.status === 'running' && !error && last?.update?.sessionUpdate === 'user_message_chunk' && this.now() - told < CLIENT_START * this.pace) return
+    r.mark = this.markOf(state)
+    this.settle(t, { last: out.last, ...(error ? { error: { message: error } } : last?.stopped ? { stop: 'cancelled' } : {}) })
+    this.log(`任务 ${code(t)} 的客户端会话已停下（${t.reason}）`)
+  }
+  /** 卡片上显示的当前进度：等用户授权、正在说的话、正在做的操作 */
+  private nowIn(steps: Track['list'], state: TalkState, r: Run) {
+    const last = steps.findLast((s) => s.update || s.focus)
+    if (state.waiting) {
+      const s = steps.findLast((x) => x.waiting) ?? last
+      const a = s?.update?.sessionUpdate === 'tool_call' && s.update.name !== 'ask_question' && describe(s.update, r.path)
+      return a ? `等你授权：${a.target || a.now}` : '等你回答'
+    }
+    if (last?.focus) return last.focus
+    if (last?.update?.sessionUpdate === 'agent_message_chunk') return headline(String(last.update.content.text)) || r.now
+    const a = last?.update?.sessionUpdate === 'tool_call' && describe(last.update, r.path)
+    return a ? a.now : r.now || '正在思考'
+  }
+
   /* ---------- 在终端里继续的会话 ---------- */
   /** 后台重启后，核对中断时正在进行的任务 */
   private async recover(t: Task, resume: boolean) {
@@ -1002,7 +1253,7 @@ export class Service {
     this.looking = true
     try {
       const list = [...this.store.tasks.values()]
-        .filter((t) => t.run?.thread && !t.archivedAt && !this.lives.has(t.id) && !this.busy.has(t.id))
+        .filter((t) => t.run?.thread && !t.run.client && !t.archivedAt && !this.lives.has(t.id) && !this.busy.has(t.id))
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 60)
       for (const t of list) {
@@ -1051,10 +1302,25 @@ export class Service {
     this.touch(t)
   }
 
-  /** 在独立终端窗口里打开该任务的 agy 会话 */
-  async open(id: string) {
+  /**
+   * 打开任务的会话。连接过客户端时跳转到客户端左侧栏里的会话，以前的命令行会话先转过去；
+   * 只用命令行时在终端窗口里打开。embedded 表示从客户端里的看板打开，不能退回到终端；
+   * direct 表示由当前页面自己跳转
+   */
+  async open(id: string, { embedded = false, direct = false } = {}): Promise<Opened | null> {
     const t = this.need(id)
     if (!t.run?.thread) throw new UserError('任务还没有会话')
+    const client = this.clientOr()
+    if (client) {
+      if (!t.run.client && this.lives.has(id)) throw new UserError('任务正在由看板执行，结束或停止后才能打开会话', 'conflict')
+      await this.exclusive(id, () => this.moveToClient(t, t.run!, client)).catch((e) => {
+        this.log(`打开任务 ${code(t)} 的会话失败：${textOf(e)}`)
+        throw e instanceof UserError ? e : new UserError('打开会话失败：' + textOf(e))
+      })
+      this.log(`打开任务 ${code(t)} 的客户端会话：${t.run.thread}`)
+      return { ...this.jump(t.run.thread, direct), title: this.talkTitle(t) }
+    }
+    if (embedded) throw new UserError('看板还没有和客户端的会话连接上，请重启 Antigravity 客户端后再试')
     // 看板正在执行时再开一个窗口，两边会互相覆盖
     if (this.lives.has(id)) throw new UserError('任务正在由看板执行。想在终端里继续，请先停止', 'conflict')
     this.log(`正在为任务 ${code(t)} 打开独立会话窗口（会话：${t.run.thread}）`)
@@ -1219,6 +1485,7 @@ export class Service {
     const thread = t?.run?.thread
     const want = t?.run?.archiving
     if (!t || !thread || !want) return void this.archiveRetryAt.delete(id)
+    const inClient = !!t.run?.client
     const what = `任务 ${code(t)} 的会话 ${thread}`
     const verb = want.to ? '归档' : '取消归档'
     const fn = want.to ? this.talks.archive : this.talks.unarchive
@@ -1228,7 +1495,7 @@ export class Service {
       note = `${what}仍被其他未归档任务使用，暂不归档`
     else
       try {
-        note = (await fn?.call(this.talks, thread)) ? `已同步${verb}${what}` : `没有找到${what}或可用的会话服务，跳过${verb}`
+        note = (await (inClient ? this.d.client?.archive(thread, want.to) : fn?.call(this.talks, thread))) ? `已同步${verb}${what}` : `没有找到${what}或可用的会话服务，跳过${verb}`
       } catch (e) {
         const waited = this.now() - want.since
         if (!(e instanceof NoHub) && waited < ARCHIVE_GIVE_UP) {
@@ -1308,6 +1575,7 @@ export class Service {
 
       const retainedThreads = new Set<string>()
       const ownedThreads = new Map<string, string>()
+      const clientThreads = new Set(targets.flatMap((t) => (t.run?.client && t.run.thread ? [t.run.thread] : [])))
       for (const t of targets) {
         const thread = t.run?.thread
         if (!thread) continue
@@ -1345,6 +1613,8 @@ export class Service {
           this.filing.delete(t.id)
         }
         this.archiveRetryAt.delete(t.id)
+        this.tracks.delete(t.id)
+        this.toldAt.delete(t.id)
         this.store.remove(t.id)
         deletedIds.push(t.id)
         removedImages.push(...this.imagesOf(t))
@@ -1359,6 +1629,20 @@ export class Service {
       const missingServiceMsg = '未连接到 Antigravity 会话服务，关联会话未自动删除'
 
       for (const [sessionId, taskCode] of ownedThreads) {
+        if (clientThreads.has(sessionId)) {
+          try {
+            if (!this.d.client) throw new ClientGone()
+            await this.d.client.remove(sessionId)
+            // 从命令行转过来的会话，原来的一份也要删除
+            if (await this.talks.stamp(sessionId)) await this.talks.delete?.(sessionId)
+            deletedSessions++
+            this.log(`已删除任务 ${taskCode} 的客户端会话：${sessionId}`)
+          } catch (e) {
+            this.log(`删除任务 ${taskCode} 的客户端会话 ${sessionId} 失败：${textOf(e)}`)
+            sessionFailures.push({ sessionId, taskCode, message: textOf(e) })
+          }
+          continue
+        }
         if (!this.talks.delete) {
           this.log(`未配置会话删除能力，跳过清理任务 ${taskCode} 的关联会话：${sessionId}`)
           sessionFailures.push({ sessionId, taskCode, message: missingServiceMsg })

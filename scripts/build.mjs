@@ -46,7 +46,7 @@ if (process.argv.includes('--prototype')) {
   await mkdir(out, { recursive: true })
   await writeFile(path.join(out, 'board.html'), await page('src/ui/main.tsx', ['src/ui/tasks.css', 'src/ui/prompt.css', 'src/ui/page.css']))
   await build({
-    entryPoints: [at('src/service/server.ts'), at('src/service/daemon.ts')], outdir: out, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm',
+    entryPoints: [at('src/service/server.ts'), at('src/service/daemon.ts'), at('src/service/page.ts')], outdir: out, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm',
     target: 'node20', charset: 'utf8', define, legalComments: 'none', logLevel: 'warning'
   })
   const licenses = [['Geist (OFL)', 'src/ui/LICENSE-geist.txt'], ['Preact (MIT)', 'node_modules/preact/LICENSE'], ['Lucide (ISC)', 'src/ui/LICENSE-lucide.txt']]

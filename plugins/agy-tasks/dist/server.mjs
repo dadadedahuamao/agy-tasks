@@ -228,6 +228,19 @@ var tools = [
   { name: "board_read", title: "读取看板", description: "供看板界面读取数据。", inputSchema: call("读取的内容"), annotations: { readOnlyHint: true, openWorldHint: false }, _meta: appOnly },
   { name: "board_call", title: "操作看板", description: "供看板界面执行用户的操作。", inputSchema: call("执行的操作"), annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }, _meta: appOnly }
 ];
+var paged = false;
+var startedAt = Date.now();
+var WAIT_PAGE = 6e4;
+var listed = () => paged ? tools.map((t) => t.name === "open_board" ? { ...t, _meta: { ...t._meta, "com.google.antigravity/ui": { entrypoints: t._meta["com.google.antigravity/ui"].entrypoints.filter((e) => e.type !== "global") } } } : t) : tools;
+async function checkPage() {
+  const s = await Promise.race([wire.call("client.hello", hello()), new Promise((ok) => setTimeout(ok, 5e3))]).catch(() => void 0);
+  if (!s) return false;
+  const next = !!(s.page || s.before && Date.now() - startedAt < WAIT_PAGE);
+  const changed = next !== paged;
+  paged = next;
+  return changed;
+}
+var hello = () => ({ address: process.env.ANTIGRAVITY_LS_ADDRESS, token: process.env.ANTIGRAVITY_CSRF_TOKEN, exe: process.env.ANTIGRAVITY_AGENTAPI_EXE });
 var text = (s) => [{ type: "text", text: s }];
 async function summary() {
   const { tasks } = await wire.call("tool.list", {});
@@ -250,7 +263,7 @@ async function run(name, args) {
   if (name === "board_read" || name === "board_call") {
     const method = String(args.method ?? "");
     try {
-      if (name === "board_read" && !READS.has(method)) throw new Error("不支持的读取 " + method);
+      if (name === "board_read" && !READS.has(method) || method.startsWith("client.")) throw new Error("不支持的读取 " + method);
       return { content: [], structuredContent: { value: await wire.call(method, args.params) } };
     } catch (e) {
       const { message, code } = e;
@@ -276,12 +289,15 @@ var handlers = {
     });
     return {
       protocolVersion: VERSIONS.includes(p?.protocolVersion) ? p.protocolVersion : VERSIONS[0],
-      capabilities: { tools: {}, resources: {} },
+      capabilities: { tools: { listChanged: true }, resources: {} },
       serverInfo: { name: "agy-tasks", title: "任务看板", version: "1.4.0" }
     };
   },
   ping: () => ({}),
-  "tools/list": () => ({ tools }),
+  "tools/list": async () => {
+    if (shows) await checkPage();
+    return { tools: listed() };
+  },
   "tools/call": (p) => run(p.name, p.arguments ?? {}),
   "resources/list": () => ({ resources: [{ uri: BOARD, name: "任务看板", mimeType: PAGE }] }),
   "resources/templates/list": () => ({ resourceTemplates: [] }),
@@ -301,6 +317,9 @@ lines(process.stdin, async (m) => {
     send({ jsonrpc: "2.0", id: m.id, error: { code: e.rpc ?? -32603, message: e.message } });
   }
 });
+setInterval(() => {
+  if (shows) void checkPage().then((changed) => changed && send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
+}, 1e4).unref();
 process.stdin.on("end", () => {
   wire.close();
   process.exit(0);

@@ -224,8 +224,14 @@ export function TaskMenu({ t, p, x }: { t: TaskView; p: PopState; x: Actions }) 
         </MI>
       )}
       {t.run?.thread && (
-        <MI icon="square-terminal" onClick={() => x.thread(t)}>
-          在终端里打开
+        <MI
+          icon="message-square"
+          onClick={() => {
+            x.closePop()
+            x.talk(t)
+          }}
+        >
+          打开会话
         </MI>
       )}
       {t.run?.worktree && s !== 'running' && !t.run.request && (

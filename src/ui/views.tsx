@@ -3,9 +3,9 @@ import { useState } from 'preact/hooks'
 import type { Priority, Status as S, TaskView } from '../shared/types.ts'
 import { addDays, ago, code, DAY, dayKey, keyDay, monday, plain, range, spark } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { Elapsed, Hit, Icon, Prio, PRIORITY, REASON, rectOf, Status, STATUS, STATUS_IDS, TriCheck, Wave } from './base.tsx'
+import { Elapsed, Hit, Icon, Prio, PRIORITY, rectOf, Status, STATUS, STATUS_IDS, TriCheck, Wave } from './base.tsx'
 import { Answer, Rich } from './drawer.tsx'
-import { env, placeOf, projectName } from './env.ts'
+import { env, inClient, placeOf, projectName, reasonOf } from './env.ts'
 
 export interface Filter {
   q: string
@@ -63,15 +63,15 @@ const Place = ({ t }: { t: TaskView }) => {
   )
 }
 
-/** 渲染任务卡片底部的核心操作按钮（每张卡片最多 2 个，「执行任务」和「打开会话」使用白色次按钮） */
+/** 渲染任务卡片底部的核心操作按钮，每张卡片最多 2 个，「执行任务」和「打开会话」使用白色次按钮。客户端会话的授权、停止和回复都在会话里完成 */
 function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compact?: boolean }) {
   const busy = x.busy
   const r = t.run
   const req = r?.request
   const clsOf = (kind = '') => (compact ? `btn sm ${kind}`.trim() : `cbtn ${kind}`.trim())
-  /** 生成打开内嵌会话弹窗的按钮，便于在看板内查看完整对话与继续回复 */
+  /** 生成打开会话的按钮，连接过客户端时跳转到左侧栏里的会话 */
   const openBtn = (kind: string, text = '打开会话') => (
-    <button type="button" class={clsOf(kind)} disabled={busy || !r} title="查看并继续会话" onClick={stop(() => x.modal({ type: 'chat', id: t.id }))}>
+    <button type="button" class={clsOf(kind)} disabled={busy || !r} title="查看并继续会话" onClick={stop(() => x.talk(t))}>
       <Icon n="message-square" s />
       <span>{text}</span>
     </button>
@@ -111,7 +111,15 @@ function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compa
     )
   }
   if (req && req.kind === 'question') {
-    return r?.thread ? openBtn('solo', '在终端里打开') : null
+    return r?.thread ? openBtn('solo') : null
+  }
+  if (inClient(t) && (t.reason === 'question' || t.reason === 'paused')) {
+    return (
+      <>
+        {openBtn('')}
+        {actBtn('primary', 'check', '验收通过', () => x.accept(t))}
+      </>
+    )
   }
   if (t.reason === 'question' && r?.thread) {
     return (
@@ -172,16 +180,16 @@ const Quick = ({ t, x, big }: { t: TaskView; x: Actions; big?: boolean }) => {
   const r = t.run?.request
   if (r)
     return r.kind === 'question' ? (
-      t.run?.thread ? b('打开会话', () => x.modal({ type: 'chat', id: t.id }), 'primary') : null
+      t.run?.thread ? b('打开会话', () => x.talk(t), 'primary') : null
     ) : (
       <>
         {b('允许', () => x.decide(t, r.id, 'allow'), 'primary')}
         {b('拒绝', () => x.decide(t, r.id, 'deny'))}
       </>
     )
-  const openBtn = t.run?.thread && b('打开会话', () => x.modal({ type: 'chat', id: t.id }))
+  const openBtn = t.run?.thread && b('打开会话', () => x.talk(t))
   const back = (text: string) => b(text, () => x.modal({ type: 'reject', id: t.id }))
-  if (t.run?.thread && t.reason === 'review') return <>{openBtn}{back('退回')}{b('验收通过', () => x.accept(t), 'primary')}</>
+  if (t.run?.thread && (t.reason === 'review' || (inClient(t) && (t.reason === 'question' || t.reason === 'paused')))) return <>{openBtn}{back('退回')}{b('验收通过', () => x.accept(t), 'primary')}</>
   if (t.run?.thread && t.reason === 'question') return <>{openBtn}{back('提意见')}{b('确认方案', () => x.confirm(t), 'primary')}</>
   if (t.run?.thread) return <>{openBtn}{b('继续执行', () => x.resume(t), 'primary')}</>
   return b('重新执行', () => x.modal({ type: 'run', id: t.id }), 'primary')
@@ -261,7 +269,7 @@ function Card({ t, q, x, batch }: { t: TaskView; q: string; x: Actions; batch?: 
           t.status === 'pending' && (
             <>
               <div class="why">
-                <b>{REASON[t.reason ?? 'review']}</b>
+                <b>{reasonOf(t)}</b>
                 <span class="grow" />
                 <Rank t={t} />
                 <span class="num">{since(t.updatedAt)}</span>
@@ -378,7 +386,7 @@ export function Inbox({ list, x }: { list: TaskView[]; x: Actions }) {
               <span class="num">{since(t.updatedAt)}</span>
               <span class="grow" />
               {t.run?.thread && (
-                <button class="btn ghost sm" disabled={x.busy} title="查看并继续会话" onClick={() => x.modal({ type: 'chat', id: t.id })}>
+                <button class="btn ghost sm" disabled={x.busy} title="查看并继续会话" onClick={() => x.talk(t)}>
                   <Icon n="message-square" s />
                   打开会话
                 </button>
@@ -396,7 +404,7 @@ export function Inbox({ list, x }: { list: TaskView[]; x: Actions }) {
               <Answer key={r.id} t={t} r={r} x={x} />
             ) : (
               <div class={'askbox' + (t.reason === 'failed' ? ' bad' : '')}>
-                <b>{REASON[t.reason ?? 'review']}</b>
+                <b>{reasonOf(t)}</b>
                 <p class="rich">
                   <Rich text={t.run?.ask ?? ''} />
                 </p>
@@ -565,8 +573,8 @@ export function Timeline({ list, week, setWeek, x }: { list: TaskView[]; week: s
         {rows.map(({ t, r: [a, b] }) => {
           const i = a < from ? 0 : days.indexOf(a)
           const j = b > to ? 6 : days.indexOf(b)
-          const text = t.status === 'pending' ? REASON[t.reason ?? 'review'] : t.status === 'running' ? t.run?.now : STATUS[t.status]
-          const openDirect = () => (t.run?.thread ? x.modal({ type: 'chat', id: t.id }) : x.modal({ type: 'edit', id: t.id }))
+          const text = t.status === 'pending' ? reasonOf(t) : t.status === 'running' ? t.run?.now : STATUS[t.status]
+          const openDirect = () => (t.run?.thread ? x.talk(t) : x.modal({ type: 'edit', id: t.id }))
           return (
             <div class="row" key={t.id} onClick={openDirect}>
               <div class="nm">

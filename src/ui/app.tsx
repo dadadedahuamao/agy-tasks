@@ -3,7 +3,7 @@ import type { PromptInput } from '../shared/prompt.ts'
 import { clearSentPrompt, PromptModal } from './prompt.tsx'
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { Decision, DeleteResult, Folder, Meta, Settings, Snapshot, Status, Task, TaskDefaults, TaskInput, TaskView, UpdateState } from '../shared/types.ts'
+import type { Decision, DeleteResult, Folder, Meta, Opened, Settings, Snapshot, Status, Task, TaskDefaults, TaskInput, TaskView, UpdateState } from '../shared/types.ts'
 import { UPDATE_INITIAL_DELAY_MS, UPDATE_POLL_TICK_MS } from '../shared/update.ts'
 import { code, dayKey, monday, recentProjects } from '../shared/util.ts'
 
@@ -66,7 +66,9 @@ export interface Actions {
   decide(t: TaskView, request: string, decision: Decision): void
   /** 回答 agy 的提问 */
   answer(t: TaskView, request: string, answers: Record<string, string>): void
-  /** 在终端窗口里打开 agy 的这次会话 */
+  /** 打开会话：连接过客户端时跳转到左侧栏里的会话，只用命令行时在看板里显示 */
+  talk(t: TaskView): void
+  /** 在终端窗口里打开 agy 的这次会话，只用命令行时提供 */
   thread(t: TaskView): void
   /** 用默认程序打开任务改动过的文件 */
   file(t: TaskView, path: string): void
@@ -190,7 +192,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           ...(m.settings.taskDefaults ? { taskDefaults: m.settings.taskDefaults } : {})
         }
       : db.settings
-    Object.assign(db, m, { settings: nextSettings })
+    Object.assign(db, m, { settings: nextSettings }, 'projects' in m ? { client: m.client } : {})
     repaint((n) => n + 1)
   }
 
@@ -371,14 +373,15 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     act(async () => {
       const images: string[] = []
       for (const file of files) images.push(await upload(file, true))
-      const result = await api.request('prompt.start', { ...input, images }).catch((error) => {
+      const result: (Opened & { thread?: string }) | null = await api.request('prompt.start', { ...input, images }).catch((error) => {
         if (error?.code === 'timeout') throw new Error('创建会话超时，请先查看项目中的会话，避免重复建单')
         throw error
       })
       if (!result?.thread) throw new Error('未收到启动回执，请先查看项目中的会话，避免重复建单')
       clearSentPrompt()
       setModal((m) => m?.type === 'prompt' ? null : m)
-      say('已启动建单会话，授权和提问可在看板处理，首轮结束后自动打开终端')
+      if (result.conversation) say(result.sent ? '已启动建单会话' : '已启动建单会话，请在客户端左侧点开「提示词建单」')
+      else say('已启动建单会话，授权和提问可在看板处理，首轮结束后自动打开终端')
     })
   /** 独立建单会话的答复仅更新请求区，避免作为任务插入看板 */
   const applyReply = (t: TaskView) => {
@@ -465,6 +468,16 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     },
     decide: (t, request, decision) => void act(async () => applyReply(await api.request('task.decide', { id: t.id, request, decision }))),
     answer: (t, request, answers) => void act(async () => applyReply(await api.request('task.answer', { id: t.id, request, answers }))),
+    talk: (t) => {
+      if (!db.client && !api.embedded) return x.modal({ type: 'chat', id: t.id })
+      setPop(null)
+      openModal(null)
+      void act(async () => {
+        const r: Opened | null = await api.request('task.open', { id: t.id })
+        if (r && !r.sent) say(`会话在客户端左侧，请点开「${r.title}」`)
+        else if (r && !api.embedded) say('已在客户端里打开会话')
+      })
+    },
     thread: (t) => {
       setPop(null)
       void act(() => api.request('task.open', { id: t.id }))
@@ -856,7 +869,13 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
             ))}
           </section>
         )}
-        {phase === 'ready' && db.agy.problem && <Trouble busy={busy} onCheck={() => void act(async () => applyMeta(await api.request('refresh')))} />}
+        {phase === 'ready' && db.client === 'off' && (
+          <div class="warn strip" role="status">
+            <Icon n="info" s />
+            <span class="grow">Antigravity 客户端没有打开，暂时不能执行任务或打开会话</span>
+          </div>
+        )}
+        {phase === 'ready' && !db.client && db.agy.problem && <Trouble busy={busy} onCheck={() => void act(async () => applyMeta(await api.request('refresh')))} />}
         {showBatchBar && (
           <div class="batch-bar" role="region" aria-label="批量操作">
             <div class="batch-l">

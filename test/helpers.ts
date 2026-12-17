@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Service } from '../src/service/service.ts'
+import type { Client } from '../src/service/client.ts'
 import type { Talks } from '../src/service/talks.ts'
 import { type KV, Store } from '../src/service/store.ts'
 import type { TaskInput } from '../src/shared/types.ts'
@@ -41,7 +42,7 @@ export function memory(data = new Map<string, unknown>()): KV & { data: Map<stri
   }
 }
 /** 每个测试使用独立的数据目录和仓库 */
-export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; dir?: string; now?: number; resume?: boolean; outer?: { name: string; roots: string[] }[]; bare?: boolean; deleteTalk?: ((id: string) => Promise<boolean>) | null } = {}) {
+export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; dir?: string; now?: number; resume?: boolean; outer?: { name: string; roots: string[] }[]; bare?: boolean; deleteTalk?: ((id: string) => Promise<boolean>) | null; client?: Client } = {}) {
   const kv = o.kv ?? memory()
   const dir = o.dir ?? temp()
   const world = o.world ?? new World(repo())
@@ -89,7 +90,7 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
         })
   }
   const store = new Store(kv)
-  const s = new Service({ store, dir, connect: connectTo(world), pace: 0.02, now: () => clock.t, post: (e, p) => posts.push([e, p]), talks, outer: async () => o.outer ?? [], reveal: async (f) => void links.push(f) })
+  const s = new Service({ store, dir, connect: connectTo(world), pace: 0.02, now: () => clock.t, post: (e, p) => posts.push([e, p]), talks, client: o.client, outer: async () => o.outer ?? [], reveal: async (f) => void links.push(f) })
   await s.init(o.resume)
   if (!o.bare) await s.addProject(world.root)
   await s.refresh(true)

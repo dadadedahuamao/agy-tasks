@@ -33,6 +33,12 @@ export type Decision = 'allow' | 'always' | 'deny'
 
 export interface Run {
   thread?: string
+  /** 会话在 Antigravity 客户端里，可以从左侧栏打开 */
+  client?: boolean
+  /** 客户端会话里已经计入动态的步骤数 */
+  seen?: number
+  /** 最近一次处理过的客户端会话状态，没有变化时不重复判断结果 */
+  mark?: string
   branch: string
   path: string
   /** 看板为这次执行新建的工作树目录 */
@@ -52,7 +58,7 @@ export interface Run {
   reported?: boolean
   result?: string
   messages?: Msg[]
-  /** 这一轮在终端里进行，不由看板控制 */
+  /** 这一轮在终端或客户端会话里进行，不由看板控制 */
   outside?: boolean
   /** 会话里已知的用户发言（只留开头），用来发现在终端里新说的话 */
   said?: string[]
@@ -95,7 +101,7 @@ export interface Task {
 
 /** 列表用的摘要，不含动态、文件和会话内容 */
 export interface TaskView extends Omit<Task, 'run'> {
-  run?: Pick<Run, 'startedAt' | 'endedAt' | 'now' | 'calls' | 'ask' | 'request' | 'thread' | 'worktree' | 'outside'>
+  run?: Pick<Run, 'startedAt' | 'endedAt' | 'now' | 'calls' | 'ask' | 'request' | 'thread' | 'worktree' | 'outside' | 'client'>
 }
 export interface TaskDetail {
   id: string
@@ -148,6 +154,17 @@ export interface Meta {
   workspaces: Workspace[]
   agy: Agy
   settings: Settings
+  /** 会话都在 Antigravity 客户端里进行。off 表示以前连接过，但客户端现在没有打开 */
+  client?: 'on' | 'off'
+}
+/** 打开会话的结果 */
+export interface Opened {
+  /** 会话编号，由客户端里的看板页面跳转 */
+  conversation?: string
+  /** 左侧栏里的会话名称 */
+  title?: string
+  /** 已经交给客户端里的看板页面跳转 */
+  sent?: boolean
 }
 export interface Prefer { workspaceId?: string; model?: string; effort?: string; access?: Access; worktree?: boolean }
 export interface Snapshot extends Meta {
@@ -161,7 +178,7 @@ export interface Snapshot extends Meta {
   /** 之后用它获取增量变化 */
   seq: number
 }
-export type Change = ['promptRequests', TaskView[]] | ['task', TaskView] | ['removed', { id: string }] | ['meta', Meta] | ['notice', string] | ['update', UpdateState]
+export type Change = ['promptRequests', TaskView[]] | ['task', TaskView] | ['removed', { id: string }] | ['meta', Meta] | ['notice', string] | ['jump', { conversation: string; at: number }] | ['update', UpdateState]
 /** reset 为真时界面需要重新读取全部数据 */
 export interface Changes { seq: number; list: Change[]; reset?: boolean }
 

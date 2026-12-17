@@ -74,7 +74,7 @@ const grow = (el: HTMLElement) => {
 /** 按当前默认设置生成新建任务空白表单数据 */
 export const blank = (): Draft => {
   const projectId = defaultProject()
-  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), ...defaultModel(), access: defaultAccess(), priority: defaultPriority(), worktree: !!db.prefer.worktree }
+  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), ...defaultModel(), access: defaultAccess(), priority: defaultPriority(), worktree: !db.client && !!db.prefer.worktree }
 }
 export const inputOf = (t: TaskView): Draft => ({
   id: t.id, title: t.title, desc: t.desc, images: t.images, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, model: t.model, effort: t.effort, access: t.access, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
@@ -197,7 +197,7 @@ export function TaskForm({ api, t, init, schedule, browse = false, x }: { api: A
     if (unnamed) return title.current!.focus()
     if (!v.projectId) return place0.current!.querySelector('button')!.focus()
     const { line: _, ...rest } = v
-    x.save({ ...rest, title: v.title.trim(), accept: withLine().map(({ k: _, ...c }) => c), worktree: v.worktree && git, run })
+    x.save({ ...rest, title: v.title.trim(), accept: withLine().map(({ k: _, ...c }) => c), worktree: v.worktree && git && !db.client, run })
   }
   const foot = edit ? (
     <>
@@ -225,9 +225,9 @@ export function TaskForm({ api, t, init, schedule, browse = false, x }: { api: A
   const projects = t && !db.projects.some((p) => p.id === t.projectId) ? [...db.projects, { id: t.projectId, name: t.projectName, git: false }] : db.projects
   const spaces = db.workspaces.filter((w) => w.projectId === v.projectId)
   const places: Option<string>[] = spaces.map((w) => ({ id: 'here:' + w.id, name: wsLabel(w), icon: w.branch ? 'git-branch' : 'folder' }))
-  if (git)
+  if (git && !db.client)
     places.push(...spaces.slice(0, 1).map((w) => ({ id: 'new:' + w.id, name: '新建工作树', sub: w.branch && `基于 ${w.branch}`, icon: 'git-fork' })))
-  const place = `${v.worktree && git ? 'new' : 'here'}:${v.workspaceId}`
+  const place = `${v.worktree && git && !db.client ? 'new' : 'here'}:${v.workspaceId}`
   if (t && !places.some((o) => o.id === place)) places.push({ id: place, name: placeOf(t), icon: 'git-branch' })
   const model = modelOf(v.model ?? db.agy.model)
   const models: Option<string>[] = [
@@ -410,11 +410,13 @@ const KV = ({ name, children }: { name: string; children: ComponentChildren }) =
 export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actions }) {
   const w = wsOf(t)
   const git = db.projects.find((p) => p.id === t.projectId)?.git ?? false
-  const [mode, setMode] = useState<'here' | 'new'>(t.worktree && git ? 'new' : 'here')
+  // 客户端会话的工作目录由客户端项目决定，暂时不能换成新建的工作树
+  const trees = git && !db.client
+  const [mode, setMode] = useState<'here' | 'new'>(t.worktree && trees ? 'new' : 'here')
   const here = mode === 'here'
   const busy = here && w ? all.filter((o) => o.id !== t.id && !o.run?.worktree && (o.status === 'running' || o.run?.request) && o.path === w.path).length : 0
-  const { problem } = db.agy
-  const badModel = !problem && (t.model ? db.agy.models.length > 0 && !modelOf(t.model) : !defaultWorks())
+  const problem = db.client === 'off' ? 'Antigravity 客户端没有打开，请先打开客户端再执行任务。' : db.client ? undefined : db.agy.problem
+  const badModel = !problem && !db.client && (t.model ? db.agy.models.length > 0 && !modelOf(t.model) : !defaultWorks())
   const warn = !w
     ? '原来的项目目录已经不存在。请把任务移回「未开始」，再编辑任务重新选择。'
     : problem
@@ -422,7 +424,7 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
       : badModel
         ? `${t.model ? '选择的' : 'agy 里设置的默认'}模型 ${t.model ?? db.agy.model} 不能在看板里使用，换一个 Gemini 模型后再执行。`
         : busy
-          ? `这个目录里已有 ${busy} 个任务在执行，同时修改容易互相覆盖，建议新建工作树。`
+          ? `这个目录里已有 ${busy} 个任务在执行，同时修改容易互相覆盖，建议${trees ? '新建工作树' : '等它完成后再执行'}。`
           : t.run?.thread
             ? '重新执行会从头开始一次新的会话，原来的会话仍然保留。'
             : ''
@@ -461,10 +463,10 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
           <span class="trunc">{modelLabel(t)}</span>
         </KV>
         <KV name="权限">
-          <Icon n={ACCESS[t.access].icon} s />
+          <Icon n={db.client ? 'shield-check' : ACCESS[t.access].icon} s />
           <span class="trunc">
-            {ACCESS[t.access].name}
-            <span class="dim">，{ACCESS[t.access].note}</span>
+            {db.client ? '跟随客户端设置' : ACCESS[t.access].name}
+            <span class="dim">，{db.client ? '需要授权时在会话里处理' : ACCESS[t.access].note}</span>
           </span>
         </KV>
       </div>
@@ -473,9 +475,9 @@ export function RunModal({ t, all, x }: { t: TaskView; all: TaskView[]; x: Actio
           <b>项目目录</b>
           <span>直接在现有代码上修改</span>
         </button>
-        <button role="radio" aria-checked={!here} disabled={!git} onClick={() => setMode('new')}>
+        <button role="radio" aria-checked={!here} disabled={!trees} onClick={() => setMode('new')}>
           <b>新建工作树</b>
-          <span>{git ? '使用单独的分支，互不影响' : '这个项目不是 Git 仓库'}</span>
+          <span>{db.client ? '在客户端会话里执行时暂不支持' : git ? '使用单独的分支，互不影响' : '这个项目不是 Git 仓库'}</span>
         </button>
       </div>
       {warn && (

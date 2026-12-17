@@ -5,11 +5,13 @@ import { createServer, type Socket } from 'node:net'
 import path from 'node:path'
 import { Feed, makeApi } from './api.ts'
 import { connect } from './acp.ts'
+import { ClientTalks } from './client.ts'
 import { dataDir, fileKV, secret, socketPath } from './files.ts'
 import { launch } from './folders.ts'
 import { UPDATE_INITIAL_DELAY_MS } from '../shared/update.ts'
 import { Service } from './service.ts'
 import { Store } from './store.ts'
+import { geminiDir } from './talks.ts'
 import { Updater } from './updater.ts'
 import { Web } from './web.ts'
 import { lines } from './wire.ts'
@@ -32,7 +34,8 @@ const token = Buffer.from(await secret(dir))
 const kv = fileKV(path.join(dir, 'data'))
 const feed = new Feed()
 const store = new Store(kv, log)
-const s = new Service({ store, connect, dir, log, post: (event, payload) => feed.push(event, payload as never) })
+const client = new ClientTalks({ gemini: geminiDir, log })
+const s = new Service({ store, connect, dir, log, client, post: (event, payload) => feed.push(event, payload as never) })
 const updater = new Updater({
   currentVersion: APP_VERSION,
   repo: 'dadadedahuamao/agy-tasks',
@@ -98,6 +101,11 @@ const server = createServer((socket) => {
     if (m.method === 'events') polled = Date.now()
     try {
       await ready
+      // 客户端的连接信息只从插件进程接收，不对页面和工具开放
+      if (m.method === 'client.hello') {
+        if (m.params?.token) s.hello(m.params)
+        return send({ id: m.id, result: { on: client.on, page: client.page, before: !!store.client?.page } })
+      }
       send({ id: m.id, result: (m.method === 'web.open' ? await openWeb(!!m.params?.quiet) : await api(m.method, m.params)) ?? null })
     } catch (e) {
       const { code, message } = e as { code?: string; message: string }
@@ -139,6 +147,10 @@ server.listen(address, () => {
 })
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => void quit())
 
+// 客户端里的会话由 agy 直接执行，看板自己读取进度
+setInterval(() => {
+  if (Date.now() - polled < 15e3 || tick % 8 === 0) void ready.then(() => s.follow()).catch((e) => log('读取客户端会话异常：' + (e as Error).message))
+}, 2000)
 let tick = 0
 setInterval(() => {
   tick++

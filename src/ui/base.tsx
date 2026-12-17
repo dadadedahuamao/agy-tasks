@@ -3,7 +3,7 @@ import type { ComponentChildren, JSX, RefObject } from 'preact'
 import { createPortal } from 'preact/compat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import ICONS from 'virtual:icons'
-import type { FeedKind, Folder, Priority, Project, Reason, Status as S } from '../shared/types.ts'
+import type { FeedKind, Folder, Priority, Project, Status as S } from '../shared/types.ts'
 import { clock, findProjects } from '../shared/util.ts'
 import { db, env, otherFolders } from './env.ts'
 
@@ -11,9 +11,6 @@ export const STATUS: Record<S, string> = { todo: '未开始', running: '进行�
 export const STATUS_IDS = Object.keys(STATUS) as S[]
 export const PRIORITY: Record<Priority, string> = { urgent: '紧急', high: '高', normal: '普通', low: '低' }
 export const PRIORITIES = Object.entries(PRIORITY) as [Priority, string][]
-export const REASON: Record<Reason, string> = {
-  question: '等你确认', permission: '等你授权', review: '交付待验收', paused: '未报告完成', failed: '执行失败', stopped: '已停止', lost: '执行已中断'
-}
 export const FEED_ICON: Record<FeedKind, string> = {
   start: 'play', read: 'eye', edit: 'pencil', run: 'square-terminal', search: 'search', web: 'globe', ask: 'message-square',
   done: 'check', stop: 'square', fail: 'triangle-alert', reply: 'send', other: 'wrench'

@@ -46,6 +46,8 @@ export class Store {
   probe?: string
   /** agy 设置里的默认模型和推理强度 */
   first: { model?: string; effort?: string } = {}
+  /** 连接过 Antigravity 客户端，之后任务都在客户端会话里执行。page 表示客户端支持看板页面 */
+  client?: { page: boolean }
   readOnly = false
   /** 最近一次写入失败的原因 */
   lastError = ''
@@ -63,7 +65,7 @@ export class Store {
   }
 
   async load() {
-    const meta = ((await this.kv.get('meta')) ?? {}) as { version?: number; nextNo?: number; settings?: Settings; folders?: string[]; hidden?: string[]; probe?: string; first?: Store['first'] }
+    const meta = ((await this.kv.get('meta')) ?? {}) as { version?: number; nextNo?: number; settings?: Settings; folders?: string[]; hidden?: string[]; probe?: string; first?: Store['first']; client?: Store['client'] }
     if ((meta.version ?? VERSION) > VERSION) this.readOnly = true
     if (meta.settings) {
       const taskDefaults = normalizeTaskDefaults(meta.settings.taskDefaults)
@@ -77,6 +79,7 @@ export class Store {
     this.hidden = meta.hidden ?? []
     this.probe = meta.probe
     this.first = meta.first ?? {}
+    this.client = meta.client
     const keys = await this.kv.keys()
     const stale: (() => Promise<void>)[] = []
     for (const key of keys.filter((k) => k.startsWith('arc:'))) {
@@ -106,7 +109,7 @@ export class Store {
     return n
   }
   saveMeta() {
-    this.enqueue(() => this.kv.set('meta', { version: VERSION, nextNo: this.nextNo, settings: this.settings, folders: this.folders, hidden: this.hidden, probe: this.probe, first: this.first }))
+    this.enqueue(() => this.kv.set('meta', { version: VERSION, nextNo: this.nextNo, settings: this.settings, folders: this.folders, hidden: this.hidden, probe: this.probe, first: this.first, client: this.client }))
   }
 
   /** lazy 用于动态等高频变化，合并后写入 */

@@ -6,12 +6,12 @@ var __export = (target, all) => {
 
 // src/service/daemon.ts
 import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { appendFile, mkdir as mkdir6, rm as rm5, stat as stat6 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir7, rm as rm6, stat as stat7 } from "node:fs/promises";
 import { createServer as createServer3 } from "node:net";
-import path12 from "node:path";
+import path13 from "node:path";
 
 // src/service/api.ts
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/shared/util.ts
 var DAY = 864e5;
@@ -27,7 +27,7 @@ var findProjects = (list2, q) => {
 };
 
 // src/service/service.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 
 // src/shared/prompt.ts
 var FIXED_RULE = `按我的要求核对对象和数量，信息不足时只问缺口。
@@ -46,10 +46,10 @@ function buildPromptText(input) {
 }
 
 // src/service/service.ts
-import { stat as stat5 } from "node:fs/promises";
+import { stat as stat6 } from "node:fs/promises";
 import os5 from "node:os";
-import path7 from "node:path";
-import { pathToFileURL } from "node:url";
+import path8 from "node:path";
+import { pathToFileURL as pathToFileURL2 } from "node:url";
 
 // src/service/acp.ts
 import { spawn } from "node:child_process";
@@ -165,6 +165,13 @@ var connect = async (cwd, full) => {
   }
   return link;
 };
+
+// src/service/client.ts
+import { execFile as execFile3 } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cp, mkdir, rename, rm as rm2, stat as stat3 } from "node:fs/promises";
+import path5 from "node:path";
+import { pathToFileURL } from "node:url";
 
 // src/service/folders.ts
 import { execFile as execFile2, spawn as spawn3 } from "node:child_process";
@@ -447,7 +454,7 @@ async function clientProjects() {
           }
         };
         walk(p.projectResources);
-        return roots.length ? { name: String(p.name || path4.basename(roots[0])), roots } : null;
+        return roots.length ? { id: String(p.id || f.slice(0, -5)), name: String(p.name || path4.basename(roots[0])), roots } : null;
       } catch {
         return null;
       }
@@ -475,6 +482,260 @@ var launch = (url) => new Promise((ok, no) => {
   execFile2(cmd, args2, { windowsHide: true }, (e) => e ? no(new Error("没有打开浏览器")) : ok());
 });
 
+// src/service/client.ts
+var ClientGone = class extends Error {
+  constructor() {
+    super("没有连接到 Antigravity 客户端，请先打开客户端");
+  }
+};
+var NotFound = class extends Error {
+};
+var GONE = 2e4;
+var PAGE_GONE = 1e4;
+var MODELS_FOR = 10 * 6e4;
+var CONVERSATION = "product.v1.ConversationService";
+var SERVER = "exa.language_server_pb.LanguageServerService";
+var flat = (s2) => s2.toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, " ").trim();
+var there = (f) => stat3(f).then(() => true, () => false);
+var ClientTalks = class {
+  v;
+  at = 0;
+  models;
+  gemini;
+  log;
+  now;
+  constructor(o) {
+    this.gemini = o.gemini;
+    this.log = o.log ?? (() => {
+    });
+    this.now = o.now ?? Date.now;
+  }
+  get on() {
+    return !!this.v && this.now() - this.at < GONE;
+  }
+  get page() {
+    return this.on && this.now() - (this.v.page ?? 0) < PAGE_GONE;
+  }
+  /** 记下客户端的地址和令牌，只接受本机地址 */
+  hello(v) {
+    if (!/^(localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(String(v?.address)) || !v.token) return;
+    if (v.page === void 0 && this.on && this.v?.page !== void 0) return;
+    if (!this.on || this.v?.token !== v.token) this.log(`已连接 Antigravity 客户端：${v.address}`);
+    if (this.v?.token !== v.token) this.models = void 0;
+    this.v = { address: v.address, token: v.token, exe: v.exe, page: v.page };
+    this.at = this.now();
+  }
+  async call(service, method, body, timeout = 2e4) {
+    if (!this.on) throw new ClientGone();
+    const { address: address2, token: token2 } = this.v;
+    const r = await fetch(`http://${address2}/${service}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1", "x-antigravity-csrf-token": token2 },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeout)
+    }).catch((e) => {
+      if (e?.name === "TimeoutError") throw new Error("Antigravity 客户端没有响应，请稍后再试");
+      this.log(`连接 Antigravity 客户端失败：${e?.cause?.message ?? e?.message}`);
+      this.v = void 0;
+      throw new ClientGone();
+    });
+    const text = await r.text();
+    if (r.ok) return text ? JSON.parse(text) : {};
+    const why = reason(text) || `HTTP ${r.status}`;
+    if (r.status === 404) throw new NotFound(why);
+    throw new Error(why);
+  }
+  /** 找到文件夹对应的客户端项目，没有时新建一个，这样会话会排在左侧对应的项目下面 */
+  async project(dir2) {
+    const key = norm(dir2);
+    const list2 = await clientProjects();
+    const hit = list2.find((p) => norm(p.roots[0]) === key) ?? list2.find((p) => p.roots.some((r) => norm(r) === key));
+    if (hit) return hit.id;
+    const id = randomUUID();
+    const uri = pathToFileURL(dir2).href;
+    await this.call(SERVER, "CreateProject", { project: { id, name: path5.basename(dir2) || dir2, projectResources: { resources: [await isRepo(dir2) ? { gitFolder: { folderUri: uri } } : { folderUri: uri }] } } });
+    this.log(`已在客户端新建项目：${path5.basename(dir2)}`);
+    return id;
+  }
+  /** 看板的模型列表来自命令行，编号可能和客户端不同，依次按编号、编号加推理强度、名称查找 */
+  async pick({ id, name, effort }) {
+    const list2 = await this.catalog();
+    const ids = [...effort ? [`${id}-${effort}`] : [], id];
+    if (!list2.length) return ids;
+    const byId = ids.filter((x) => list2.some((m) => m.id === x));
+    if (byId.length) return byId;
+    const names = [...effort ? [`${name ?? id} ${effort}`] : [], name ?? id].map(flat);
+    const byName2 = names.map((n) => list2.find((m) => flat(m.name) === n)?.id).filter((x) => !!x);
+    return byName2.length ? byName2 : list2.filter((m) => flat(m.name).startsWith(flat(name ?? id) + " ")).map((m) => m.id).slice(0, 1);
+  }
+  async catalog() {
+    if (this.models && this.now() - this.models.at < MODELS_FOR) return this.models.list;
+    const r = await this.call(SERVER, "GetAvailableModels", {}).catch((e) => {
+      if (e instanceof ClientGone) throw e;
+      this.log("读取客户端模型失败：" + e.message);
+      return {};
+    });
+    const models = r.models ?? r.response?.models ?? {};
+    const list2 = Object.entries(models).filter(([, m]) => !m?.disabled).map(([id, m]) => ({ id, name: String(m?.displayName || id) }));
+    if (list2.length) this.models = { at: this.now(), list: list2 };
+    return list2;
+  }
+  /** 新建会话并立即开始执行，依次尝试候选模型，空白表示由客户端决定。都不可用时报错，不会留下空会话 */
+  async create(v) {
+    for (const model of v.models)
+      try {
+        const r = await this.call(CONVERSATION, "CreateConversation", { title: v.title, projectId: v.project, tags: ["agy-tasks"], ...model ? { model } : {}, prompt: [{ text: v.text }] }, 6e4);
+        const id = r.conversation?.id;
+        if (!id) throw new Error("客户端没有返回会话编号");
+        return String(id);
+      } catch (e) {
+        if (!/unknown model/i.test(String(e.message))) throw e;
+        this.log(`客户端没有模型 ${model}`);
+      }
+    throw new Error("客户端里没有这个模型，请编辑任务换一个模型");
+  }
+  /** 以用户的身份继续会话。会话接口不能发消息，由客户端自带的 agentapi 完成 */
+  async send(id, text, model) {
+    if (!this.on) throw new ClientGone();
+    const { exe, address: address2, token: token2 } = this.v;
+    if (!exe) throw new Error("当前客户端版本不能从看板发送消息，请点「打开会话」在会话里回复");
+    const env = { ...process.env, ANTIGRAVITY_LS_ADDRESS: address2, ANTIGRAVITY_CSRF_TOKEN: token2 };
+    await new Promise(
+      (ok, no) => execFile3(
+        exe,
+        ["agentapi", "send-message", "--as-user", ...model ? ["--model", model] : [], id, text],
+        { env, windowsHide: true, timeout: 3e4 },
+        (e, _, err) => e ? no(new Error(reason(err) || "发送没有成功")) : ok()
+      )
+    );
+  }
+  async list() {
+    const r = await this.call(SERVER, "GetAllCascadeTrajectories", {});
+    return new Map(
+      Object.entries(r.trajectorySummaries ?? {}).map(([id, s2]) => [
+        id,
+        { running: !!s2.notFullyIdle || !/^$|_(IDLE|UNSPECIFIED)$/.test(String(s2.status ?? "")), waiting: !!s2.waitingSteps?.length, steps: Number(s2.stepCount) || 0 }
+      ])
+    );
+  }
+  async steps(id, from) {
+    return (await this.call(SERVER, "GetCascadeTrajectorySteps", { cascadeId: id, stepOffset: from })).steps ?? [];
+  }
+  async rename(id, title) {
+    await this.call(CONVERSATION, "UpdateConversation", { conversationId: id, annotations: { title } });
+  }
+  async archive(id, archived) {
+    try {
+      await this.call(CONVERSATION, "UpdateConversation", { conversationId: id, annotations: { archived } });
+      return true;
+    } catch (e) {
+      if (e instanceof NotFound) return false;
+      throw e;
+    }
+  }
+  async remove(id) {
+    await this.call(CONVERSATION, "DeleteConversation", { conversationId: id }).catch((e) => {
+      if (!(e instanceof NotFound)) throw e;
+    });
+  }
+  /** 两边的会话文件格式相同，只是存放的目录不同。已经转过的不再覆盖，失败时删除复制出来的文件 */
+  async adopt(id) {
+    if (!this.on) throw new ClientGone();
+    if (!/^[\w-]+$/.test(id)) throw new Error("会话编号不正确");
+    const [from, to] = ["antigravity-cli", "antigravity"].map((d) => path5.join(this.gemini(), d));
+    const db = path5.join("conversations", id + ".db");
+    const exists3 = () => this.call(CONVERSATION, "GetConversation", { conversationId: id }).then(() => true, (e) => {
+      if (e instanceof NotFound) return false;
+      throw e;
+    });
+    if (await exists3()) return;
+    if (!await there(path5.join(from, db))) throw new Error("原来的会话已经不在，请重新执行");
+    const made = [];
+    try {
+      await mkdir(path5.join(to, "conversations"), { recursive: true });
+      for (const f of [db + "-wal", db]) {
+        if (!await there(path5.join(from, f))) continue;
+        const target = path5.join(to, f);
+        if (await there(target)) throw new Error("客户端里已有同名的会话文件");
+        const tmp = target + ".copying";
+        made.push(tmp, target);
+        await cp(path5.join(from, f), tmp);
+        await rename(tmp, target);
+      }
+      const extra = path5.join("brain", id);
+      if (await there(path5.join(from, extra)) && !await there(path5.join(to, extra))) {
+        made.push(path5.join(to, extra));
+        await cp(path5.join(from, extra), path5.join(to, extra), { recursive: true });
+      }
+      if (!await exists3()) throw new Error("客户端没有识别这个会话");
+      this.log(`已把命令行会话转到客户端：${id}`);
+    } catch (e) {
+      for (const f of made) await rm2(f, { recursive: true, force: true }).catch(() => {
+      });
+      throw e;
+    }
+  }
+};
+function reason(text) {
+  let s2 = text.trim();
+  try {
+    s2 = String(JSON.parse(s2).message ?? s2);
+  } catch {
+  }
+  return s2.replace(/^[a-z_]+:\s+/, "").replace(/\s*\(error ID: \w+\)/, "").trim().slice(0, 400);
+}
+var OPEN = /_(GENERATING|QUEUED|PENDING|RUNNING|WAITING)$/;
+var SILENT = /* @__PURE__ */ new Set(["update_focus", "task_boundary", "notify_user", "suggested_responses"]);
+var kindOf = (name) => /command|shell|terminal/.test(name) ? "execute" : /write|replace|edit|delete|move|create_file|patch/.test(name) ? "edit" : /^(view|read)_(?!url|browser)/.test(name) ? "read" : void 0;
+function toStep(s2, i) {
+  const type = String(s2.type ?? "").replace(/^CORTEX_STEP_TYPE_/, "");
+  const status = String(s2.status ?? "");
+  const base = { at: Date.parse(s2.metadata?.createdAt) || 0, open: OPEN.test(status), waiting: /_WAITING$/.test(status) || !!s2.requestedInteraction, stopped: /_(CANCELED|INTERRUPTED)$/.test(status) };
+  if (type === "USER_INPUT") {
+    const u = s2.userInput ?? {};
+    const text = String(u.userResponse || (u.items ?? []).map((x) => x.text ?? "").join("") || "");
+    return { ...base, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } } };
+  }
+  if (type === "PLANNER_RESPONSE") {
+    const text = String(s2.plannerResponse?.modifiedResponse || s2.plannerResponse?.response || "");
+    return text.trim() ? { ...base, update: { sessionUpdate: "agent_message_chunk", messageId: String(i), content: { type: "text", text } } } : base;
+  }
+  if (type === "ERROR_MESSAGE") {
+    const e = s2.errorMessage?.error ?? {};
+    return { ...base, error: String(e.shortError || e.modelErrorMessage || e.userErrorMessage || "会话没有说明失败原因") };
+  }
+  const call = s2.metadata?.toolCall;
+  if (!call?.name) return base;
+  let args2 = {};
+  try {
+    args2 = JSON.parse(call.argumentsJson || "{}");
+  } catch {
+  }
+  if (SILENT.has(call.name)) return { ...base, focus: typeof args2.focus === "string" ? args2.focus : void 0 };
+  const file2 = args2.TargetFile ?? args2.AbsolutePath ?? args2.Path;
+  const kind = kindOf(call.name);
+  return { ...base, update: { sessionUpdate: "tool_call", toolCallId: String(call.id ?? i), name: call.name, kind, rawInput: args2, title: call.name, locations: kind === "edit" && typeof file2 === "string" ? [{ path: file2 }] : [] } };
+}
+var Track = class {
+  list = [];
+  sure = 0;
+  async sync(client2, id, total) {
+    if (total < this.sure) {
+      this.list = [];
+      this.sure = 0;
+    }
+    for (let from = this.sure; from < total; ) {
+      const got = await client2.steps(id, from);
+      if (!got.length) break;
+      got.forEach((s2, i) => this.list[from + i] = toStep(s2, from + i));
+      from += got.length;
+    }
+    this.list.length = Math.min(this.list.length, total);
+    const open = this.list.findIndex((s2) => s2.open);
+    this.sure = open < 0 ? this.list.length : open;
+  }
+};
+
 // src/service/git.ts
 var git_exports = {};
 __export(git_exports, {
@@ -487,11 +748,11 @@ __export(git_exports, {
   top: () => top,
   trees: () => trees
 });
-import { execFile as execFile3 } from "node:child_process";
-import { mkdir, readFile as readFile3, stat as stat3 } from "node:fs/promises";
-import path5 from "node:path";
+import { execFile as execFile4 } from "node:child_process";
+import { mkdir as mkdir2, readFile as readFile3, stat as stat4 } from "node:fs/promises";
+import path6 from "node:path";
 var run2 = (cwd, args2, timeout = 1e4) => new Promise(
-  (ok, no) => execFile3(
+  (ok, no) => execFile4(
     "git",
     ["-c", "core.quotepath=off", "-c", "core.longpaths=true", ...args2],
     { cwd, windowsHide: true, timeout, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
@@ -502,7 +763,7 @@ var git = (cwd, ...args2) => run2(cwd, ["--no-optional-locks", ...args2]);
 var MAX = 200;
 async function lineCount(file2) {
   try {
-    const s2 = await stat3(file2);
+    const s2 = await stat4(file2);
     if (!s2.isFile() || s2.size > 1 << 20) return 0;
     const t = await readFile3(file2);
     if (t.includes(0)) return 0;
@@ -528,7 +789,7 @@ async function changes(root, base) {
       const p = rest.join("	");
       if (p) out.push({ path: p, add: Number(add) || 0, del: Number(del) || 0 });
     }
-    for (const p of extra.split("\0").filter(Boolean).slice(0, MAX)) out.push({ path: p, add: await lineCount(path5.join(dir2, p)), del: 0 });
+    for (const p of extra.split("\0").filter(Boolean).slice(0, MAX)) out.push({ path: p, add: await lineCount(path6.join(dir2, p)), del: 0 });
     return out;
   } catch {
     return null;
@@ -542,14 +803,14 @@ async function trees(root) {
   const out = await git(root, "worktree", "list", "--porcelain").catch(() => null);
   if (out === null) return null;
   return out.split(/\r?\n\r?\n/).filter((b) => b.startsWith("worktree ") && !/^(bare|prunable)/m.test(b)).map((b) => ({
-    path: path5.normalize(/^worktree (.+)$/m.exec(b)[1]),
+    path: path6.normalize(/^worktree (.+)$/m.exec(b)[1]),
     branch: /^branch refs\/heads\/(.+)$/m.exec(b)?.[1] ?? /^HEAD (\w{7})/m.exec(b)?.[1] ?? ""
   }));
 }
 async function addTree(root, dir2, branch) {
   if (!await head(root)) throw new Error("仓库还没有任何提交，不能新建工作树");
-  await mkdir(path5.dirname(dir2), { recursive: true });
-  const taken = async (n, p) => await stat3(p).then(() => true, () => false) || await git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + n).then(() => true, () => false);
+  await mkdir2(path6.dirname(dir2), { recursive: true });
+  const taken = async (n, p) => await stat4(p).then(() => true, () => false) || await git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + n).then(() => true, () => false);
   for (let i = 1; i < 50; i++) {
     const end = i > 1 ? "-" + i : "";
     if (await taken(branch + end, dir2 + end)) continue;
@@ -565,8 +826,8 @@ async function removeTree(dir2) {
 }
 
 // src/service/images.ts
-import { mkdir as mkdir2, readdir as readdir2, readFile as readFile4, rm as rm2, stat as stat4, writeFile } from "node:fs/promises";
-import path6 from "node:path";
+import { mkdir as mkdir3, readdir as readdir2, readFile as readFile4, rm as rm3, stat as stat5, writeFile } from "node:fs/promises";
+import path7 from "node:path";
 var NAME = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp)$/;
 var TYPE = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 var THUMB = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
@@ -583,7 +844,7 @@ var Images = class _Images {
   static valid = (id) => typeof id === "string" && NAME.test(id);
   file(id) {
     if (!_Images.valid(id)) throw invalid("图片编号不正确");
-    return path6.join(this.dir, id);
+    return path7.join(this.dir, id);
   }
   /** 单条请求有大小上限，图片分段上传。收到最后一段时返回编号 */
   async put(p) {
@@ -603,7 +864,7 @@ var Images = class _Images {
     const thumb = all.slice(0, Math.max(0, at));
     if (!THUMB.test(thumb)) throw invalid("不支持这种图片");
     const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10) || "0"}.${ext}`;
-    await mkdir2(this.dir, { recursive: true });
+    await mkdir3(this.dir, { recursive: true });
     await writeFile(this.file(id), Buffer.from(all.slice(at + 1), "base64"));
     await writeFile(this.file(id) + ".thumb", thumb);
     return id;
@@ -629,11 +890,11 @@ var Images = class _Images {
       if (used.has(id)) continue;
       const f = this.file(id);
       if (!only) {
-        const at = (await stat4(f).catch(() => null))?.mtimeMs;
+        const at = (await stat5(f).catch(() => null))?.mtimeMs;
         if (!at || Date.now() - at < KEEP) continue;
       }
-      await rm2(f, { force: true });
-      await rm2(f + ".thumb", { force: true });
+      await rm3(f, { force: true });
+      await rm3(f + ".thumb", { force: true });
     }
   }
 };
@@ -931,6 +1192,8 @@ var Store = class {
   probe;
   /** agy 设置里的默认模型和推理强度 */
   first = {};
+  /** 连接过 Antigravity 客户端，之后任务都在客户端会话里执行。page 表示客户端支持看板页面 */
+  client;
   readOnly = false;
   /** 最近一次写入失败的原因 */
   lastError = "";
@@ -962,6 +1225,7 @@ var Store = class {
     this.hidden = meta.hidden ?? [];
     this.probe = meta.probe;
     this.first = meta.first ?? {};
+    this.client = meta.client;
     const keys = await this.kv.keys();
     const stale = [];
     for (const key of keys.filter((k) => k.startsWith("arc:"))) {
@@ -989,7 +1253,7 @@ var Store = class {
     return n;
   }
   saveMeta() {
-    this.enqueue(() => this.kv.set("meta", { version: VERSION, nextNo: this.nextNo, settings: this.settings, folders: this.folders, hidden: this.hidden, probe: this.probe, first: this.first }));
+    this.enqueue(() => this.kv.set("meta", { version: VERSION, nextNo: this.nextNo, settings: this.settings, folders: this.folders, hidden: this.hidden, probe: this.probe, first: this.first, client: this.client }));
   }
   /** lazy 用于动态等高频变化，合并后写入 */
   put(t, lazy = false) {
@@ -1112,12 +1376,14 @@ var PEEK_GAP = 8e3;
 var ARCHIVE_RETRY = 6e4;
 var ARCHIVE_RETRY_SLOW = 30 * 6e4;
 var ARCHIVE_GIVE_UP = 7 * DAY;
+var CLIENT_LOST = 6e4;
+var CLIENT_START = 8e3;
 var MODE = { ask: "default", edit: "accept-edits", auto: "auto", full: "default" };
 var PRIORITY = ["urgent", "high", "normal", "low"];
 var offered = (name) => /^gemini\b/i.test(String(name));
 var INSTALL = process.platform === "win32" ? "irm https://antigravity.google/cli/install.ps1 | iex" : "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 var textOf = (e) => String(e?.message ?? e);
-var within = (p, root) => norm(p) === norm(root) || norm(p).startsWith(norm(root) + path7.sep);
+var within = (p, root) => norm(p) === norm(root) || norm(p).startsWith(norm(root) + path8.sep);
 var option = (o, key) => o.configOptions?.find((c) => c.id === key);
 var brief = (s2) => cut(s2.replace(/\s+/g, " ").trim(), 80);
 var Service = class _Service {
@@ -1154,13 +1420,20 @@ var Service = class _Service {
   seen;
   seenAt = 0;
   seeing;
+  /** 客户端会话已经读到的内容，按任务编号存放 */
+  tracks = /* @__PURE__ */ new Map();
+  following = false;
+  /** 最近一次确认客户端开着的时间 */
+  clientAt = 0;
+  /** 最近一次向客户端会话发出消息的时间 */
+  toldAt = /* @__PURE__ */ new Map();
   constructor(d) {
     this.d = d;
     this.now = d.now ?? Date.now;
     this.git = d.git ?? git_exports;
     this.pace = d.pace ?? 1;
     this.talks = d.talks ?? talks;
-    this.images = new Images(path7.join(d.dir, "images"));
+    this.images = new Images(path8.join(d.dir, "images"));
   }
   get store() {
     return this.d.store;
@@ -1169,11 +1442,36 @@ var Service = class _Service {
     this.d.log?.(m);
   }
   get treeRoot() {
-    return path7.join(this.d.dir, "worktrees");
+    return path8.join(this.d.dir, "worktrees");
   }
   /** 正在执行或正在处理的数量。不为零时后台不能退出 */
   get running() {
     return this.lives.size + this.busy.size;
+  }
+  /** 记下客户端的连接信息。第一次连接后，任务固定在客户端会话里执行 */
+  hello(v) {
+    const { client: client2 } = this.d;
+    if (!client2) return;
+    client2.hello(v);
+    if (!client2.on) return;
+    this.clientAt = this.now();
+    const page = client2.page || !!this.store.client?.page;
+    if (!this.store.client || this.store.client.page !== page) {
+      this.store.client = { page };
+      this.store.saveMeta();
+      this.log("任务改为在 Antigravity 客户端会话里执行" + (page ? "，可以从看板跳转到会话" : ""));
+    }
+    this.postMeta();
+  }
+  /** 可用的客户端。从没有连接过时返回空，按命令行的方式执行；连接过但现在没有打开时说明原因 */
+  clientOr() {
+    if (this.d.client?.on) return this.d.client;
+    if (this.d.client && this.store.client) throw new UserError(new ClientGone().message, "conflict");
+    return void 0;
+  }
+  /** 客户端左侧栏里的会话名称，带上任务编号方便查找 */
+  talkTitle(t) {
+    return `${code(t)} ${t.title}`;
   }
   /** resume 表示接管意外退出的后台，接着执行被打断的任务 */
   async init(resume = false) {
@@ -1218,7 +1516,7 @@ var Service = class _Service {
   async loadProjects() {
     const { folders, hidden } = this.store;
     const outer = (await (this.d.outer ?? clientProjects)().catch(() => [])).map((p) => ({ ...p, outer: true }));
-    const all = [...folders.map((f) => ({ name: path7.basename(f) || f, roots: [f], outer: false })), ...outer];
+    const all = [...folders.map((f) => ({ name: path8.basename(f) || f, roots: [f], outer: false })), ...outer];
     const taken = /* @__PURE__ */ new Set();
     const list2 = all.filter(({ roots, outer: outer2 }) => {
       const key = norm(roots[0]);
@@ -1232,7 +1530,7 @@ var Service = class _Service {
         const id = p.roots[0];
         let git2 = false;
         const add = (dir2, branch) => {
-          if (!list3.some((w) => norm(w.path) === norm(dir2))) list3.push({ id: dir2, projectId: id, name: path7.basename(dir2) || dir2, branch, path: dir2 });
+          if (!list3.some((w) => norm(w.path) === norm(dir2))) list3.push({ id: dir2, projectId: id, name: path8.basename(dir2) || dir2, branch, path: dir2 });
         };
         for (const root of p.roots) {
           if (!await isDir(root)) continue;
@@ -1251,7 +1549,7 @@ var Service = class _Service {
             add(root, top2 && trees2.find((x) => norm(x.path) === norm(top2))?.branch || "");
           }
         }
-        return list3.length ? { project: { id, name: p.name, git: git2, dir: path7.basename(list3[0].path), path: list3[0].path }, list: list3 } : null;
+        return list3.length ? { project: { id, name: p.name, git: git2, dir: path8.basename(list3[0].path), path: list3[0].path }, list: list3 } : null;
       })
     );
     this.projects = found.flatMap((f) => f ? [f.project] : []);
@@ -1317,8 +1615,8 @@ var Service = class _Service {
   /** 把文件夹加到看板。已经有了就直接使用 */
   async addProject(dir2) {
     this.writable();
-    const full = path7.resolve(String(dir2 ?? ""));
-    if (!dir2 || !path7.isAbsolute(String(dir2)) || !await isDir(full)) throw new UserError("没有这个文件夹", "invalid_params");
+    const full = path8.resolve(String(dir2 ?? ""));
+    if (!dir2 || !path8.isAbsolute(String(dir2)) || !await isDir(full)) throw new UserError("没有这个文件夹", "invalid_params");
     const key = norm(full);
     const known = () => this.workspaces.find((w) => norm(w.path) === key)?.projectId;
     this.store.hidden = this.store.hidden.filter((h) => norm(h) !== key);
@@ -1356,7 +1654,7 @@ var Service = class _Service {
       this.seeing ??= this.lookSeen().finally(() => this.seeing = void 0);
       if (!this.seen) await this.seeing;
     }
-    const list2 = await Promise.all((this.seen ?? []).map(async ({ path: p, at }) => await isDir(p) ? { name: path7.basename(p) || p, path: p, git: await isRepo(p), at, added: this.added(p) || void 0 } : null));
+    const list2 = await Promise.all((this.seen ?? []).map(async ({ path: p, at }) => await isDir(p) ? { name: path8.basename(p) || p, path: p, git: await isRepo(p), at, added: this.added(p) || void 0 } : null));
     return list2.filter((x) => !!x).slice(0, 20);
   }
   async lookSeen() {
@@ -1374,16 +1672,17 @@ var Service = class _Service {
     const { sessions } = await link.call("session/list", {}, 15e3);
     const seen = /* @__PURE__ */ new Map();
     for (const s2 of sessions) {
-      const dir2 = s2.cwd && (String(s2.cwd).startsWith("file:") ? toPath(s2.cwd) : path7.resolve(String(s2.cwd).replace(/^\/(?=[a-z]:)/i, "")));
+      const dir2 = s2.cwd && (String(s2.cwd).startsWith("file:") ? toPath(s2.cwd) : path8.resolve(String(s2.cwd).replace(/^\/(?=[a-z]:)/i, "")));
       if (!dir2 || within(dir2, this.d.dir) || within(os5.homedir(), dir2)) continue;
       const key = [...seen.keys()].find((k) => norm(k) === norm(dir2)) ?? dir2;
       seen.set(key, Math.max(seen.get(key) ?? 0, Date.parse(s2.updatedAt) || 0));
     }
-    this.seen = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([path13, at]) => ({ path: path13, at }));
+    this.seen = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([path14, at]) => ({ path: path14, at }));
     this.seenAt = this.now();
   }
   meta() {
-    return { projects: this.projects, workspaces: this.workspaces, agy: this.agy, settings: this.store.settings };
+    const client2 = this.d.client?.on ? "on" : this.store.client ? "off" : void 0;
+    return { projects: this.projects, workspaces: this.workspaces, agy: this.agy, settings: this.store.settings, ...client2 ? { client: client2 } : {} };
   }
   async snapshot(where2 = "page") {
     const wait = this.refresh();
@@ -1402,8 +1701,8 @@ var Service = class _Service {
   view(t) {
     const { run: r, ...rest } = t;
     if (!r) return rest;
-    const { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside } = r;
-    return { ...rest, branch: r.branch, path: r.path, run: { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside } };
+    const { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside, client: client2 } = r;
+    return { ...rest, branch: r.branch, path: r.path, run: { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside, client: client2 } };
   }
   detail(id) {
     const r = this.need(id).run;
@@ -1486,6 +1785,19 @@ var Service = class _Service {
     this.log(`已将任务 ${code(t)} 绑定到已有 agy 会话：${sessionId}（状态：${t.status}${t.reason ? `/${t.reason}` : ""}）`);
     return this.view(t);
   }
+  /** 绑定客户端里的会话，只读取进度，不发送消息 */
+  async attachClient(t, w, sessionId, client2) {
+    const now = this.now();
+    const run3 = { branch: w.branch, path: w.path, thread: sessionId, client: true, outside: true, startedAt: now, reported: true, now: "正在读取会话", calls: [], feed: [], files: [], messages: [] };
+    run3.base = await this.git.head(w.path);
+    pushFeed(run3, { at: now, kind: "start", text: "关联客户端会话", detail: run3.branch || run3.path });
+    Object.assign(t, { status: "running", reason: void 0, doneAt: void 0, run: run3 });
+    this.touch(t);
+    const state = (await client2.list()).get(sessionId);
+    if (state) await this.track(t, run3, state, client2).catch((e) => this.log("读取客户端会话失败：" + textOf(e)));
+    this.log(`已将任务 ${code(t)} 绑定到客户端会话：${sessionId}`);
+    return this.view(t);
+  }
   /** 创建或更新任务；创建时传入 sessionId 可直接绑定已有 agy 会话而不启动新会话 */
   async save(v) {
     this.writable();
@@ -1504,7 +1816,12 @@ var Service = class _Service {
       start: v.start || void 0,
       due: v.due || void 0
     };
-    if (old && old.status !== "todo") return { task: this.view(this.touch(Object.assign(old, common))) };
+    if (old && old.status !== "todo") {
+      const renamed = old.title !== title;
+      this.touch(Object.assign(old, common));
+      if (renamed && old.run?.client && old.run.thread) void this.d.client?.rename(old.run.thread, this.talkTitle(old)).catch((e) => this.log("修改会话名称失败：" + textOf(e)));
+      return { task: this.view(old) };
+    }
     const at = () => this.workspaces.find((x) => x.id === v.workspaceId);
     if (!at()) await this.refresh();
     const w = at();
@@ -1521,8 +1838,9 @@ var Service = class _Service {
         (x) => !x.archivedAt && (x.status === "running" || x.status === "pending") && x.run?.thread === sessionId
       );
       if (conflict) throw new UserError(`该会话已关联到任务 ${code(conflict)}`, "conflict");
-      const stamp = await this.talks.stamp(sessionId);
-      if (!stamp) throw new UserError("未找到指定的 agy 会话，请确认会话编号是否正确", "invalid_params");
+      const inClient = this.d.client?.on && (await this.d.client.list().catch(() => /* @__PURE__ */ new Map())).has(sessionId);
+      const stamp = inClient ? void 0 : await this.talks.stamp(sessionId);
+      if (!stamp && !inClient) throw new UserError("未找到指定的 agy 会话，请确认会话编号是否正确", "invalid_params");
       attached = { sessionId, stamp };
     }
     const now = this.now();
@@ -1530,6 +1848,7 @@ var Service = class _Service {
     const t = { id: `t${no}-${now.toString(36)}`, no, status: "todo", createdAt: now, updatedAt: now, ...extra };
     this.store.tasks.set(t.id, t);
     if (attached) {
+      if (!attached.stamp) return { task: await this.attachClient(t, w, attached.sessionId, this.d.client) };
       return { task: await this.attachExistingSession(t, w, attached.sessionId, attached.stamp) };
     }
     this.touch(t);
@@ -1561,18 +1880,41 @@ var Service = class _Service {
       this.busy.delete(id);
     }
   }
-  /** 交给 agy 的任务说明。图片随消息一起发送，正文里按顺序编号 */
-  brief(t) {
+  /** 交给 agy 的任务说明。图片在正文里按顺序编号，随消息一起发送，客户端会话改为在末尾列出文件位置 */
+  brief(t, inClient = false) {
     const pics = [];
     const label = (ids) => ids.map((id) => `图片 ${pics.push(id)}`).join("、");
     const parts = [t.title];
     if (t.desc) parts.push(t.desc);
     if (t.images?.length) parts.push(`任务图片：${label(t.images)}`);
     if (t.accept.length) parts.push("验收标准：\n" + t.accept.map((a, i) => `${i + 1}. ${a.text}${a.images?.length ? `（见${label(a.images)}）` : ""}`).join("\n"));
-    if (pics.length) parts.push(`随消息附上了 ${pics.length} 张图片，按上面的编号排列。它们是需求的一部分。`);
+    if (pics.length) parts.push(inClient ? `${pics.length} 张图片的文件位置列在最后，编号和上面一致。它们是需求的一部分。` : `随消息附上了 ${pics.length} 张图片，按上面的编号排列。它们是需求的一部分。`);
     parts.push("完成后请用几句话说明改了什么、怎么验证的。如果需要我做决定，请直接提问并等待我的回复。");
     parts.push(`只有全部要求都做完并验证过，才在回复的最后单独写一行「${DONE_MARK}」。只完成了其中一步，或者还要等我确认才能继续时，不要写这一行。`);
     return { text: parts.join("\n\n"), pics };
+  }
+  /** 客户端会话的消息只能是文字，图片改为写明本机位置，由 agy 自己查看 */
+  withFiles(text, pics) {
+    if (!pics.length) return text;
+    return `${text}
+
+图片文件在本机，请先逐张查看：
+${pics.map((id, i) => `图片 ${i + 1}：${this.images.file(id)}`).join("\n")}`;
+  }
+  /** 客户端的模型编号包含推理强度，没有指定强度时用这个模型的默认强度查找 */
+  async modelsIn(client2, id, effort) {
+    if (!id) return [];
+    const m = this.agy.models.find((x) => x.id === id);
+    return client2.pick({ id, name: m?.name, effort: effort || m?.effort || void 0 });
+  }
+  /** 在客户端里新建会话并开始执行，返回会话编号。会话显示在左侧栏对应的项目下面 */
+  async startInClient(client2, v) {
+    const models = v.model ? await this.modelsIn(client2, v.model, v.effort) : [...await this.modelsIn(client2, this.agy.model, v.effort ?? this.agy.effort), ""];
+    if (v.model && !models.length) throw new UserError("客户端里没有这个模型，请编辑任务换一个模型");
+    const project = await client2.project(v.path);
+    const id = await client2.create({ title: v.title, project, models, text: v.text });
+    this.log(`已在客户端新建会话：${id}（${v.title}）`);
+    return id;
   }
   async input(text, pics = []) {
     const images = await Promise.all(pics.map((id) => this.images.load(id)));
@@ -1604,26 +1946,34 @@ var Service = class _Service {
     await this.setup(t, link, session);
     return session.sessionId;
   }
-  /** 在已登记的工作区启动独立会话，复用任务执行的连接生命周期和人工授权通道 */
-  async startPrompt(v, defaults) {
+  /** 在已登记的工作区启动独立会话。连接过客户端时在客户端里新建并跳转，direct 表示由当前页面自己跳转；否则复用任务执行的连接生命周期和人工授权通道 */
+  async startPrompt(v, defaults, direct = false) {
     this.writable();
     if (!Array.isArray(v.images) || !v.images.every(Images.valid)) throw new UserError("图片编号无效，请重新添加图片");
     if (typeof v.request !== "string" || !v.request.trim() && !v.images.length) throw new UserError("请填写需求或添加图片");
     if (v.status !== "执行中" && v.status !== "待执行") throw new UserError("请选择建单状态");
     const w = this.workspaces.find((item) => item.id === v.workspaceId && item.projectId === v.projectId);
     if (!w) throw new UserError("项目或工作区已不可用，请重新选择项目");
+    const client2 = this.clientOr();
     const agent = this.agy;
-    if (!agent.ready && agent.problem) throw new UserError(agent.problem);
+    if (!client2 && !agent.ready && agent.problem) throw new UserError(agent.problem);
     for (const image of v.images) {
-      const file2 = await stat5(this.images.file(image)).catch(() => null);
+      const file2 = await stat6(this.images.file(image)).catch(() => null);
       if (!file2?.isFile() || !file2.size) throw new UserError("图片已失效，请重新添加");
     }
     const cwd = w.path;
     const now = this.now();
     const projectName = this.projects.find((p) => p.id === w.projectId)?.name ?? w.name;
     const text = buildPromptText({ projectName, projectPath: cwd, status: v.status, request: v.request, imageCount: v.images.length });
+    if (client2) {
+      this.log(`正在客户端启动建单会话：${projectName}，${v.status}，图片 ${v.images.length} 张`);
+      const thread = await this.startInClient(client2, { title: `提示词建单 ${cut(v.request.replace(/\s+/g, " ").trim(), 30)}`.trim(), path: cwd, text: this.withFiles(text, v.images), ...defaults }).catch((e) => {
+        throw e instanceof UserError ? e : new UserError("启动建单会话失败：" + textOf(e));
+      });
+      return { thread, ...this.jump(thread, direct) };
+    }
     const t = {
-      id: "prompt:" + randomUUID(),
+      id: "prompt:" + randomUUID2(),
       no: 0,
       title: "提示词建单",
       desc: "",
@@ -1667,12 +2017,14 @@ var Service = class _Service {
       if (!at()) await this.refresh();
       const w = at();
       if (!w) throw new UserError(t.status === "todo" ? "项目目录已经不存在，请编辑任务重新选择" : "项目目录已经不存在，可以移回「未开始」后重新选择");
+      const client2 = this.clientOr();
+      if (client2) return this.runInClient(t, w, mode, client2);
       if (!this.agy.ready && this.agy.problem) throw new UserError(this.agy.problem);
       let tree;
       if (mode === "new") {
         if (!this.projects.find((p) => p.id === w.projectId)?.git) throw new UserError("这个项目不是 Git 仓库，不能新建工作树");
         const name = code(t).toLowerCase();
-        tree = await this.git.addTree(w.path, path7.join(this.treeRoot, path7.basename(w.path) || "project", name), "agy/" + name).catch((e) => {
+        tree = await this.git.addTree(w.path, path8.join(this.treeRoot, path8.basename(w.path) || "project", name), "agy/" + name).catch((e) => {
           throw new UserError("新建工作树失败：" + textOf(e));
         });
       }
@@ -1696,6 +2048,26 @@ var Service = class _Service {
       }
       return this.view(this.touch(t));
     });
+  }
+  /** 在客户端会话里执行任务，之后由 follow 读取进度。没有建成会话时任务保持原状 */
+  async runInClient(t, w, mode, client2) {
+    if (mode === "new") throw new UserError("在客户端会话里执行时还不能新建工作树，请选择「项目目录」");
+    const run3 = { branch: w.branch, path: w.path, client: true, outside: true, startedAt: this.now(), now: "正在思考", calls: [], feed: [], files: [], messages: [] };
+    run3.base = await this.git.head(w.path);
+    run3.baseline = this.git.baselineOf(await this.git.changes(w.path, run3.base) ?? []);
+    const { text, pics } = this.brief(t, true);
+    try {
+      run3.thread = await this.startInClient(client2, { title: this.talkTitle(t), path: w.path, text: this.withFiles(text, pics), model: t.model, effort: t.effort });
+    } catch (e) {
+      this.log(`任务 ${code(t)} 在客户端启动失败：${textOf(e)}`);
+      if (e instanceof UserError) throw e;
+      throw new UserError("客户端启动会话失败：" + textOf(e));
+    }
+    pushFeed(run3, { at: run3.startedAt, kind: "start", text: "在客户端新建会话", detail: run3.branch || run3.path });
+    this.tracks.delete(t.id);
+    this.toldAt.set(t.id, this.now());
+    Object.assign(t, { status: "running", reason: void 0, doneAt: void 0, run: run3 });
+    return this.view(this.touch(t));
   }
   /** 启动任务或独立建单会话的一轮，保留授权通道，发送失败时恢复原状态 */
   async begin(t, run3, link, text, pics = [], isPrompt = false) {
@@ -1833,12 +2205,12 @@ var Service = class _Service {
     if (done && !o.error && o.stop !== "cancelled") r.reported = true;
     void this.collect(t);
   }
-  pend(t, reason, ask, feed2) {
+  pend(t, reason2, ask, feed2) {
     const r = t.run;
     const now = this.now();
     Object.assign(r, { ask, endedAt: now });
     pushFeed(r, { at: now, ...feed2 });
-    Object.assign(t, { status: "pending", reason, doneAt: void 0 });
+    Object.assign(t, { status: "pending", reason: reason2, doneAt: void 0 });
     this.touch(t);
   }
   /* ---------- 请求与答复 ---------- */
@@ -1916,6 +2288,7 @@ var Service = class _Service {
     return this.exclusive(id, async () => {
       const t = this.need(id);
       const live = this.lives.get(id);
+      if (t.run?.client) throw new UserError("任务在客户端会话里执行，请打开会话后停止");
       if (t.run?.outside) throw new UserError("这一轮在终端里进行，请到终端窗口里停止");
       if (live) await this.halt(t, live);
       else if (t.status !== "running") throw new UserError("任务没有在执行", "conflict");
@@ -1948,6 +2321,8 @@ var Service = class _Service {
         pushFeed(r, { at: this.now(), kind: "reply", text: "你补充了要求", detail: cut(msg, 160) });
         return this.view(this.touch(t));
       }
+      const client2 = r.client || !live ? this.clientOr() : void 0;
+      if (client2) return this.replyInClient(t, r, msg, as, client2);
       if (r.outside || await this.talks.busy(r.thread)) throw new UserError("这个会话正在终端里打开。请在终端里回复，或者关闭那个窗口后再从这里回复。", "conflict");
       const before = r.now;
       let link;
@@ -1978,6 +2353,137 @@ var Service = class _Service {
         throw new UserError("发送失败：" + explain(e));
       }
     });
+  }
+  /* ---------- 客户端里的会话 ---------- */
+  /** 在客户端会话里继续，以前的命令行会话先转到客户端 */
+  async replyInClient(t, r, msg, as, client2) {
+    try {
+      await this.moveToClient(t, r, client2);
+      const [model] = await this.modelsIn(client2, t.model, t.effort);
+      await client2.send(r.thread, [...r.unsent ?? [], msg].join("\n\n"), model);
+    } catch (e) {
+      throw e instanceof UserError ? e : new UserError("发送失败：" + textOf(e));
+    }
+    r.unsent = void 0;
+    this.toldAt.set(t.id, this.now());
+    (r.messages ??= []).push({ role: "user", text: cut(msg, 4e3) });
+    pushFeed(r, { at: this.now(), kind: "reply", text: as, detail: cut(msg, 160) });
+    Object.assign(r, { outside: true, endedAt: void 0, ask: void 0, mark: void 0, now: "正在处理你的回复" });
+    Object.assign(t, { status: "running", reason: void 0, doneAt: void 0 });
+    return this.view(this.touch(t));
+  }
+  /** 把任务以前的命令行会话转成客户端会话，任务状态不变 */
+  async moveToClient(t, r, client2) {
+    if (r.client) return;
+    if (await this.talks.busy(r.thread)) throw new UserError("这个会话正在别的窗口里打开，请先关闭那个窗口");
+    await client2.adopt(r.thread);
+    const state = (await client2.list()).get(r.thread);
+    Object.assign(r, { client: true, outside: void 0, seen: state?.steps, mark: state && this.markOf(state) });
+    await client2.rename(r.thread, this.talkTitle(t)).catch((e) => this.log("修改会话名称失败：" + textOf(e)));
+    this.log(`任务 ${code(t)} 的会话已转到客户端：${r.thread}`);
+    this.touch(t, true);
+  }
+  /** 让客户端里的看板页面跳转，direct 表示请求就来自这个页面，由它自己跳转。没有页面时返回未发送，由界面提示到左侧栏查找 */
+  jump(conversation, direct) {
+    const sent = direct || !!this.d.client?.page;
+    if (sent && !direct) this.d.post("jump", { conversation, at: this.now() });
+    return { conversation, sent };
+  }
+  markOf = (s2) => `${s2.steps}:${s2.running}:${s2.waiting}`;
+  /** 读取客户端会话的进度，用户直接在会话里继续时也会发现。客户端退出一段时间后，把执行中的任务标为中断 */
+  async follow() {
+    const { client: client2 } = this.d;
+    if (!client2 || this.following || this.store.readOnly) return;
+    const list2 = [...this.store.tasks.values()].filter((t) => t.run?.client && t.run.thread && !t.archivedAt && !this.busy.has(t.id));
+    this.postMeta();
+    if (client2.on) this.clientAt = this.now();
+    if (!list2.length) return;
+    this.following = true;
+    try {
+      if (!client2.on) {
+        this.clientAt ||= this.now();
+        if (this.now() - this.clientAt < CLIENT_LOST * this.pace) return;
+        for (const t of list2.filter((t2) => t2.status === "running")) {
+          Object.assign(t.run, { mark: "", outside: void 0 });
+          this.pend(t, "lost", "Antigravity 客户端已经关闭，执行中断。会话仍然保留，重新打开客户端后可以继续。", { kind: "fail", text: "客户端已关闭" });
+          this.log(`客户端已关闭，任务 ${code(t)} 中断`);
+        }
+        return;
+      }
+      const states = await client2.list();
+      for (const t of list2) {
+        const r = t.run;
+        const state = states.get(r.thread);
+        if (!state) {
+          if (t.status === "running" && this.now() - (this.toldAt.get(t.id) ?? r.startedAt) > CLIENT_START * this.pace) {
+            r.outside = void 0;
+            this.pend(t, "lost", "客户端里已经没有这个会话，可以重新执行。", { kind: "fail", text: "会话已被删除" });
+          }
+          continue;
+        }
+        const idle2 = !state.running && !state.waiting;
+        if (idle2 && r.mark === this.markOf(state)) continue;
+        if (idle2 && r.mark === void 0 && t.status !== "running") {
+          Object.assign(r, { mark: this.markOf(state), seen: state.steps });
+          this.touch(t, true);
+          continue;
+        }
+        await this.track(t, r, state, client2).catch((e) => this.log(`读取任务 ${code(t)} 的客户端会话失败：${textOf(e)}`));
+      }
+    } catch (e) {
+      this.log("读取客户端会话失败：" + textOf(e));
+    } finally {
+      this.following = false;
+    }
+  }
+  /** 按会话的最新内容更新任务：执行中更新进度，停下后判断结果 */
+  async track(t, r, state, client2) {
+    let track = this.tracks.get(t.id);
+    if (!track) this.tracks.set(t.id, track = new Track());
+    await track.sync(client2, r.thread, state.steps);
+    if (t.run !== r || this.store.tasks.get(t.id) !== t || this.busy.has(t.id)) return;
+    const steps2 = track.list.filter((s2) => !!s2);
+    const out = replay(steps2.flatMap((s2) => s2.update ? [s2.update] : []), r.path);
+    const raw = steps2.findLast((s2) => s2.error || s2.update)?.error;
+    const error = raw && signedOut({ message: raw }) ? "Antigravity 客户端的登录已经失效，请在客户端里重新登录后继续。" : raw;
+    r.messages = out.messages;
+    let changed = false;
+    for (const s2 of steps2.slice(Math.min(r.seen ?? 0, steps2.length))) {
+      const a = s2.update?.sessionUpdate === "tool_call" && describe(s2.update, r.path);
+      if (!a) continue;
+      addActivity(r, a, s2.at || this.now());
+      if (a.kind === "edit") this.note(r, s2.update);
+      if (a.kind === "edit" || a.kind === "run") changed = true;
+    }
+    r.seen = steps2.length;
+    if (changed) this.queueFiles(t);
+    if (state.running || state.waiting) {
+      if (t.status !== "running") pushFeed(r, { at: this.now(), kind: "reply", text: "你在客户端会话里继续了任务" });
+      Object.assign(r, { outside: true, endedAt: void 0, ask: void 0, mark: void 0, now: this.nowIn(steps2, state, r) });
+      const moved = t.status !== "running";
+      Object.assign(t, { status: "running", reason: void 0, doneAt: void 0 });
+      this.touch(t, !moved);
+      return;
+    }
+    const last = steps2.at(-1);
+    const told = Math.max(this.toldAt.get(t.id) ?? 0, r.startedAt);
+    if (t.status === "running" && !error && last?.update?.sessionUpdate === "user_message_chunk" && this.now() - told < CLIENT_START * this.pace) return;
+    r.mark = this.markOf(state);
+    this.settle(t, { last: out.last, ...error ? { error: { message: error } } : last?.stopped ? { stop: "cancelled" } : {} });
+    this.log(`任务 ${code(t)} 的客户端会话已停下（${t.reason}）`);
+  }
+  /** 卡片上显示的当前进度：等用户授权、正在说的话、正在做的操作 */
+  nowIn(steps2, state, r) {
+    const last = steps2.findLast((s2) => s2.update || s2.focus);
+    if (state.waiting) {
+      const s2 = steps2.findLast((x) => x.waiting) ?? last;
+      const a2 = s2?.update?.sessionUpdate === "tool_call" && s2.update.name !== "ask_question" && describe(s2.update, r.path);
+      return a2 ? `等你授权：${a2.target || a2.now}` : "等你回答";
+    }
+    if (last?.focus) return last.focus;
+    if (last?.update?.sessionUpdate === "agent_message_chunk") return headline(String(last.update.content.text)) || r.now;
+    const a = last?.update?.sessionUpdate === "tool_call" && describe(last.update, r.path);
+    return a ? a.now : r.now || "正在思考";
   }
   /* ---------- 在终端里继续的会话 ---------- */
   /** 后台重启后，核对中断时正在进行的任务 */
@@ -2014,7 +2520,7 @@ var Service = class _Service {
     if (this.looking || this.store.readOnly) return;
     this.looking = true;
     try {
-      const list2 = [...this.store.tasks.values()].filter((t) => t.run?.thread && !t.archivedAt && !this.lives.has(t.id) && !this.busy.has(t.id)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 60);
+      const list2 = [...this.store.tasks.values()].filter((t) => t.run?.thread && !t.run.client && !t.archivedAt && !this.lives.has(t.id) && !this.busy.has(t.id)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 60);
       for (const t of list2) {
         const r = t.run;
         const s2 = await this.talks.stamp(r.thread);
@@ -2057,10 +2563,25 @@ var Service = class _Service {
     this.queueFiles(t);
     this.touch(t);
   }
-  /** 在独立终端窗口里打开该任务的 agy 会话 */
-  async open(id) {
+  /**
+   * 打开任务的会话。连接过客户端时跳转到客户端左侧栏里的会话，以前的命令行会话先转过去；
+   * 只用命令行时在终端窗口里打开。embedded 表示从客户端里的看板打开，不能退回到终端；
+   * direct 表示由当前页面自己跳转
+   */
+  async open(id, { embedded = false, direct = false } = {}) {
     const t = this.need(id);
     if (!t.run?.thread) throw new UserError("任务还没有会话");
+    const client2 = this.clientOr();
+    if (client2) {
+      if (!t.run.client && this.lives.has(id)) throw new UserError("任务正在由看板执行，结束或停止后才能打开会话", "conflict");
+      await this.exclusive(id, () => this.moveToClient(t, t.run, client2)).catch((e) => {
+        this.log(`打开任务 ${code(t)} 的会话失败：${textOf(e)}`);
+        throw e instanceof UserError ? e : new UserError("打开会话失败：" + textOf(e));
+      });
+      this.log(`打开任务 ${code(t)} 的客户端会话：${t.run.thread}`);
+      return { ...this.jump(t.run.thread, direct), title: this.talkTitle(t) };
+    }
+    if (embedded) throw new UserError("看板还没有和客户端的会话连接上，请重启 Antigravity 客户端后再试");
     if (this.lives.has(id)) throw new UserError("任务正在由看板执行。想在终端里继续，请先停止", "conflict");
     this.log(`正在为任务 ${code(t)} 打开独立会话窗口（会话：${t.run.thread}）`);
     await this.talks.show(t.run.thread, t.run.path).catch((e) => {
@@ -2073,16 +2594,16 @@ var Service = class _Service {
     const r = this.need(id).run;
     if (!r) throw new UserError("任务还没有执行过");
     const root = await this.git.top(r.path) ?? r.path;
-    const full = path7.resolve(root, String(file2));
+    const full = path8.resolve(root, String(file2));
     if (!within(full, root)) throw new UserError("文件不在项目里", "invalid_params");
-    if (!await stat5(full).catch(() => null)) throw new UserError("文件已经不存在");
+    if (!await stat6(full).catch(() => null)) throw new UserError("文件已经不存在");
     return full;
   }
   /** 返回文件位置，由客户端在旁边打开。direct 为真时改为在文件夹里显示 */
   async file(id, file2, direct = false) {
     const full = await this.locate(id, file2);
     if (direct) await (this.d.reveal ?? reveal)(full);
-    return { path: full, uri: pathToFileURL(full).href };
+    return { path: full, uri: pathToFileURL2(full).href };
   }
   /* ---------- 文件变更 ---------- */
   queueFiles(t) {
@@ -2112,7 +2633,7 @@ var Service = class _Service {
       if (!r?.worktree) throw new UserError("这个任务没有独立的工作树", "conflict");
       if (t.status === "running" || r.request) throw new UserError("任务正在执行，请先停止", "conflict");
       if (!within(r.worktree, this.treeRoot)) throw new UserError("这个目录不是任务看板创建的，不能删除");
-      if (await stat5(r.worktree).catch(() => null))
+      if (await stat6(r.worktree).catch(() => null))
         await this.git.removeTree(r.worktree).catch((e) => {
           const m = textOf(e);
           throw new UserError(/modified or untracked/i.test(m) ? "工作树里还有没提交的改动，请先提交或处理后再删除" : "删除失败：" + m);
@@ -2220,6 +2741,7 @@ var Service = class _Service {
     const thread = t?.run?.thread;
     const want = t?.run?.archiving;
     if (!t || !thread || !want) return void this.archiveRetryAt.delete(id);
+    const inClient = !!t.run?.client;
     const what = `任务 ${code(t)} 的会话 ${thread}`;
     const verb = want.to ? "归档" : "取消归档";
     const fn = want.to ? this.talks.archive : this.talks.unarchive;
@@ -2229,7 +2751,7 @@ var Service = class _Service {
       note2 = `${what}仍被其他未归档任务使用，暂不归档`;
     else
       try {
-        note2 = await fn?.call(this.talks, thread) ? `已同步${verb}${what}` : `没有找到${what}或可用的会话服务，跳过${verb}`;
+        note2 = await (inClient ? this.d.client?.archive(thread, want.to) : fn?.call(this.talks, thread)) ? `已同步${verb}${what}` : `没有找到${what}或可用的会话服务，跳过${verb}`;
       } catch (e) {
         const waited = this.now() - want.since;
         if (!(e instanceof NoHub) && waited < ARCHIVE_GIVE_UP) {
@@ -2304,6 +2826,7 @@ var Service = class _Service {
       }
       const retainedThreads = /* @__PURE__ */ new Set();
       const ownedThreads = /* @__PURE__ */ new Map();
+      const clientThreads = new Set(targets.flatMap((t) => t.run?.client && t.run.thread ? [t.run.thread] : []));
       for (const t of targets) {
         const thread = t.run?.thread;
         if (!thread) continue;
@@ -2339,6 +2862,8 @@ var Service = class _Service {
           this.filing.delete(t.id);
         }
         this.archiveRetryAt.delete(t.id);
+        this.tracks.delete(t.id);
+        this.toldAt.delete(t.id);
         this.store.remove(t.id);
         deletedIds.push(t.id);
         removedImages.push(...this.imagesOf(t));
@@ -2350,6 +2875,19 @@ var Service = class _Service {
       const sessionFailures = [];
       const missingServiceMsg = "未连接到 Antigravity 会话服务，关联会话未自动删除";
       for (const [sessionId, taskCode] of ownedThreads) {
+        if (clientThreads.has(sessionId)) {
+          try {
+            if (!this.d.client) throw new ClientGone();
+            await this.d.client.remove(sessionId);
+            if (await this.talks.stamp(sessionId)) await this.talks.delete?.(sessionId);
+            deletedSessions++;
+            this.log(`已删除任务 ${taskCode} 的客户端会话：${sessionId}`);
+          } catch (e) {
+            this.log(`删除任务 ${taskCode} 的客户端会话 ${sessionId} 失败：${textOf(e)}`);
+            sessionFailures.push({ sessionId, taskCode, message: textOf(e) });
+          }
+          continue;
+        }
         if (!this.talks.delete) {
           this.log(`未配置会话删除能力，跳过清理任务 ${taskCode} 的关联会话：${sessionId}`);
           sessionFailures.push({ sessionId, taskCode, message: missingServiceMsg });
@@ -2490,7 +3028,7 @@ function makeApi(s2, feed2, saveUi = () => {
     "prompt.start": async (p) => {
       await s2.refresh();
       const defaults = s2.store.settings.taskDefaults;
-      return s2.startPrompt(p, { ...modelFor(s2, defaults, {}), access: accessFor(s2, defaults) });
+      return s2.startPrompt(p, { ...modelFor(s2, defaults, {}), access: accessFor(s2, defaults) }, !!p.direct);
     },
     "task.save": async ({ where: at, ...p }) => {
       const r = await s2.save(p);
@@ -2507,7 +3045,7 @@ function makeApi(s2, feed2, saveUi = () => {
     "task.reply": (p) => s2.reply(p.id, p.text),
     "task.decide": (p) => s2.decide(p.id, p.request, p.decision),
     "task.answer": (p) => s2.answer(p.id, p.request, p.answers),
-    "task.open": (p) => s2.open(p.id),
+    "task.open": (p) => s2.open(p.id, { embedded: !!p.embedded, direct: !!p.direct }),
     "task.tidy": (p) => s2.tidy(p.id),
     "task.accept": (p) => s2.accept(p.id),
     "task.reopen": (p) => s2.reopen(p.id),
@@ -2578,15 +3116,15 @@ async function create(s2, p) {
   await s2.refresh();
   const rawWant = String(p.project ?? "").trim();
   const want = rawWant === "当前会话项目" || rawWant.toLowerCase() === "current" ? "" : rawWant;
-  const flat = (x) => x.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
+  const flat2 = (x) => x.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
   const snap = await s2.snapshot();
   const last = snap.prefer;
   const defaults = snap.settings.taskDefaults;
-  const byPath = s2.workspaces.filter((w2) => want && (flat(want) + "/").startsWith(flat(w2.path) + "/")).sort((a, b) => b.path.length - a.path.length)[0];
+  const byPath = s2.workspaces.filter((w2) => want && (flat2(want) + "/").startsWith(flat2(w2.path) + "/")).sort((a, b) => b.path.length - a.path.length)[0];
   const named = want && !byPath ? findProjects(s2.projects, want) : [];
   const exact = named.filter((x) => x.name.toLowerCase() === want.toLowerCase());
   const pick = exact.length === 1 ? exact[0] : named.length === 1 ? named[0] : void 0;
-  if (want && !byPath && !named.length && path8.isAbsolute(want)) {
+  if (want && !byPath && !named.length && path9.isAbsolute(want)) {
     const { id } = await s2.addProject(want);
     return create(s2, { ...p, project: id });
   }
@@ -2628,13 +3166,13 @@ function list(s2, p) {
 
 // src/service/files.ts
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir as mkdir3, readdir as readdir3, readFile as readFile5, rename, rm as rm3, writeFile as writeFile2 } from "node:fs/promises";
+import { mkdir as mkdir4, readdir as readdir3, readFile as readFile5, rename as rename2, rm as rm4, writeFile as writeFile2 } from "node:fs/promises";
 import os6 from "node:os";
-import path9 from "node:path";
-var dataDir = () => path9.resolve(process.env.AGY_TASKS_HOME || path9.join(os6.homedir(), ".agy-tasks"));
+import path10 from "node:path";
+var dataDir = () => path10.resolve(process.env.AGY_TASKS_HOME || path10.join(os6.homedir(), ".agy-tasks"));
 var socketPath = (dir2) => {
-  const id = createHash("sha256").update(path9.resolve(dir2).toLowerCase()).digest("hex").slice(0, 16);
-  return process.platform === "win32" ? `\\\\.\\pipe\\agy-tasks-${id}` : path9.join(os6.tmpdir(), `agy-tasks-${id}.sock`);
+  const id = createHash("sha256").update(path10.resolve(dir2).toLowerCase()).digest("hex").slice(0, 16);
+  return process.platform === "win32" ? `\\\\.\\pipe\\agy-tasks-${id}` : path10.join(os6.tmpdir(), `agy-tasks-${id}.sock`);
 };
 var pause2 = (ms) => new Promise((r) => setTimeout(r, ms));
 async function writeAtomic(file2, text, mode) {
@@ -2642,17 +3180,17 @@ async function writeAtomic(file2, text, mode) {
   await writeFile2(tmp, text, { mode });
   for (let i = 0; ; i++)
     try {
-      return await rename(tmp, file2);
+      return await rename2(tmp, file2);
     } catch (e) {
       if (i >= 8 || !["EPERM", "EACCES", "EBUSY"].includes(e.code ?? "")) {
-        await rm3(tmp, { force: true });
+        await rm4(tmp, { force: true });
         throw e;
       }
       await pause2(20 << i);
     }
 }
 function fileKV(dir2) {
-  const file2 = (key) => path9.join(dir2, key.replace(/:/g, "~") + ".json");
+  const file2 = (key) => path10.join(dir2, key.replace(/:/g, "~") + ".json");
   return {
     async get(key) {
       const text = await readFile5(file2(key), "utf8").catch((e) => {
@@ -2662,19 +3200,19 @@ function fileKV(dir2) {
       return text === null ? null : JSON.parse(text);
     },
     async set(key, value) {
-      await mkdir3(dir2, { recursive: true });
+      await mkdir4(dir2, { recursive: true });
       await writeAtomic(file2(key), JSON.stringify(value));
     },
-    delete: (key) => rm3(file2(key), { force: true }),
+    delete: (key) => rm4(file2(key), { force: true }),
     keys: async () => (await readdir3(dir2).catch(() => [])).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5).replace(/~/g, ":"))
   };
 }
 async function secret(dir2) {
-  const file2 = path9.join(dir2, "token");
+  const file2 = path10.join(dir2, "token");
   const read = () => readFile5(file2, "utf8").then((s2) => s2.trim(), () => "");
   const old = await read();
   if (old) return old;
-  await mkdir3(dir2, { recursive: true });
+  await mkdir4(dir2, { recursive: true });
   await writeFile2(file2, randomBytes(24).toString("hex"), { flag: "wx", mode: 384 }).catch(() => {
   });
   for (let i = 0; i < 20; i++) {
@@ -2753,15 +3291,15 @@ function summarizeReleaseNotes(notes, maxLines = 4, maxChars = 220) {
 }
 
 // src/service/updater.ts
-import { execFile as execFile5 } from "node:child_process";
+import { execFile as execFile6 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { existsSync } from "node:fs";
-import { access as access2, cp, mkdir as mkdir5, readdir as readdir4, readFile as readFile6, rm as rm4 } from "node:fs/promises";
+import { access as access2, cp as cp2, mkdir as mkdir6, readdir as readdir4, readFile as readFile6, rm as rm5 } from "node:fs/promises";
 import os7 from "node:os";
-import path11 from "node:path";
+import path12 from "node:path";
 
 // src/service/http.ts
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
 import tls from "node:tls";
@@ -2823,7 +3361,7 @@ function readEnvProxy(env = process.env) {
 }
 async function readWindowsSystemProxy() {
   return new Promise((resolve) => {
-    execFile4(
+    execFile5(
       "reg",
       ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"],
       { windowsHide: true, timeout: 3e3, maxBuffer: 1 << 20 },
@@ -2842,7 +3380,7 @@ async function readWindowsSystemProxy() {
 }
 async function readMacSystemProxy() {
   return new Promise((resolve) => {
-    execFile4("scutil", ["--proxy"], { timeout: 3e3, maxBuffer: 1 << 20 }, (err, stdout) => {
+    execFile5("scutil", ["--proxy"], { timeout: 3e3, maxBuffer: 1 << 20 }, (err, stdout) => {
       if (err || !stdout) return resolve(null);
       const enabled = /HTTPSEnable\s*:\s*1/.test(stdout);
       if (!enabled) return resolve(null);
@@ -2973,7 +3511,7 @@ async function sendOnce(target, headers, proxy, signal, openTunnel = openProxyTu
     });
   }
   return new Promise((resolve, reject) => {
-    const client = isHttps ? https : http;
+    const client2 = isHttps ? https : http;
     const reqOpts = proxy ? {
       host: proxy.host,
       port: proxy.port,
@@ -2987,7 +3525,7 @@ async function sendOnce(target, headers, proxy, signal, openTunnel = openProxyTu
       method: "GET",
       headers: { ...headers, Connection: "close" }
     };
-    const req = client.request(reqOpts, (res) => {
+    const req = client2.request(reqOpts, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -3056,8 +3594,8 @@ function createProxyAwareFetch(logOrOpts) {
 }
 
 // src/service/zip.ts
-import { mkdir as mkdir4, writeFile as writeFile3 } from "node:fs/promises";
-import path10 from "node:path";
+import { mkdir as mkdir5, writeFile as writeFile3 } from "node:fs/promises";
+import path11 from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 var CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -3085,10 +3623,10 @@ function safeEntryPath(destDir, entryName) {
   if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) {
     throw new Error(`安装包包含非法绝对路径：${entryName}`);
   }
-  const resolvedRoot = path10.resolve(destDir);
-  const resolvedTarget = path10.resolve(resolvedRoot, normalized);
-  const rel = path10.relative(resolvedRoot, resolvedTarget);
-  if (!rel || rel.startsWith("..") || path10.isAbsolute(rel)) {
+  const resolvedRoot = path11.resolve(destDir);
+  const resolvedTarget = path11.resolve(resolvedRoot, normalized);
+  const rel = path11.relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel.startsWith("..") || path11.isAbsolute(rel)) {
     throw new Error(`安装包包含越界路径：${entryName}`);
   }
   return resolvedTarget;
@@ -3137,11 +3675,11 @@ function parseZip(archive) {
 }
 async function extractZip(archive, destDir) {
   const entries = parseZip(archive);
-  await mkdir4(destDir, { recursive: true });
+  await mkdir5(destDir, { recursive: true });
   const extracted = [];
   for (const entry of entries) {
     const target = safeEntryPath(destDir, entry.name);
-    await mkdir4(path10.dirname(target), { recursive: true });
+    await mkdir5(path11.dirname(target), { recursive: true });
     await writeFile3(target, entry.data);
     extracted.push(entry.name);
   }
@@ -3157,7 +3695,7 @@ function findAgyExecutable() {
   const explicit = process.env.AGY_TASKS_AGY?.trim();
   if (explicit && existsSync(explicit)) return explicit;
   if (process.platform === "win32") {
-    const localBin = path11.join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe");
+    const localBin = path12.join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe");
     if (existsSync(localBin)) return localBin;
   }
   return "agy";
@@ -3165,7 +3703,7 @@ function findAgyExecutable() {
 async function defaultRunPluginCli(args2) {
   const exe = findAgyExecutable();
   return new Promise((resolve) => {
-    execFile5(exe, ["plugin", ...args2], { windowsHide: true, timeout: 6e4, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+    execFile6(exe, ["plugin", ...args2], { windowsHide: true, timeout: 6e4, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
       const output = `${stdout ?? ""}
 ${stderr ?? ""}`.trim();
       if (err) {
@@ -3185,7 +3723,7 @@ async function exists2(file2) {
   }
 }
 async function listRelativeFiles(rootDir, base = "") {
-  const full = path11.join(rootDir, base);
+  const full = path12.join(rootDir, base);
   if (!await exists2(full)) return [];
   const items = await readdir4(full, { withFileTypes: true });
   const out = [];
@@ -3197,20 +3735,20 @@ async function listRelativeFiles(rootDir, base = "") {
   return out;
 }
 async function syncPluginDirectory(sourceDir, targetDir) {
-  await mkdir5(targetDir, { recursive: true });
+  await mkdir6(targetDir, { recursive: true });
   const nextFiles = await listRelativeFiles(sourceDir);
   const keepSet = new Set(nextFiles);
   const existingFiles = await listRelativeFiles(targetDir);
   for (const rel of existingFiles) {
     if (!keepSet.has(rel)) {
-      await rm4(path11.join(targetDir, rel), { force: true });
+      await rm5(path12.join(targetDir, rel), { force: true });
     }
   }
   const ordered = [...nextFiles].sort((a, b) => Number(a === "mcp_config.json") - Number(b === "mcp_config.json"));
   for (const rel of ordered) {
-    const dest = path11.join(targetDir, rel);
-    await mkdir5(path11.dirname(dest), { recursive: true });
-    await cp(path11.join(sourceDir, rel), dest, { force: true });
+    const dest = path12.join(targetDir, rel);
+    await mkdir6(path12.dirname(dest), { recursive: true });
+    await cp2(path12.join(sourceDir, rel), dest, { force: true });
   }
 }
 function describeErrorDetail(err) {
@@ -3230,8 +3768,8 @@ function classifyError(err, fallbackTitle) {
   return { title: fallbackTitle, message: String(e?.message ?? err ?? "").trim() || "请稍后重试。" };
 }
 function defaultInstallDir() {
-  const geminiRoot = process.env.AGY_TASKS_GEMINI || path11.join(os7.homedir(), ".gemini");
-  return path11.join(geminiRoot, "config", "plugins", "agy-tasks");
+  const geminiRoot = process.env.AGY_TASKS_GEMINI || path12.join(os7.homedir(), ".gemini");
+  return path12.join(geminiRoot, "config", "plugins", "agy-tasks");
 }
 var Updater = class {
   deps;
@@ -3250,7 +3788,7 @@ var Updater = class {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
     this.fetchImpl = deps.fetchImpl ?? createProxyAwareFetch(deps.log);
-    this.updatesDir = path11.join(deps.dataDir, "updates");
+    this.updatesDir = path12.join(deps.dataDir, "updates");
     this.installDir = deps.installDir ?? defaultInstallDir();
     this.runPluginCli = deps.runPluginCli ?? defaultRunPluginCli;
     this.state = {
@@ -3428,8 +3966,8 @@ var Updater = class {
       return this.status();
     }
     const stamp = this.now();
-    const stageDir = path11.join(this.updatesDir, `stage-${release.version}-${stamp}`);
-    const backupDir = path11.join(this.updatesDir, `backup-${stamp}`);
+    const stageDir = path12.join(this.updatesDir, `stage-${release.version}-${stamp}`);
+    const backupDir = path12.join(this.updatesDir, `backup-${stamp}`);
     let backedUp = false;
     this.deps.log(`开始下载并热更新 Agy Tasks：v${release.version}`);
     this.reportProgress("downloading", 5, release);
@@ -3442,14 +3980,14 @@ var Updater = class {
       }
       this.reportProgress("verifying", 80, release);
       this.reportProgress("installing", 85, release);
-      await rm4(stageDir, { recursive: true, force: true });
+      await rm5(stageDir, { recursive: true, force: true });
       await extractZip(archive, stageDir);
       await this.validateExtractedPlugin(stageDir, release.version);
-      const alreadyInstalled = await exists2(path11.join(this.installDir, "plugin.json"));
+      const alreadyInstalled = await exists2(path12.join(this.installDir, "plugin.json"));
       if (alreadyInstalled) {
-        await rm4(backupDir, { recursive: true, force: true });
-        await mkdir5(path11.dirname(backupDir), { recursive: true });
-        await cp(this.installDir, backupDir, { recursive: true });
+        await rm5(backupDir, { recursive: true, force: true });
+        await mkdir6(path12.dirname(backupDir), { recursive: true });
+        await cp2(this.installDir, backupDir, { recursive: true });
         backedUp = true;
         this.reportProgress("installing", 92, release);
         await syncPluginDirectory(stageDir, this.installDir);
@@ -3460,9 +3998,9 @@ var Updater = class {
           await syncPluginDirectory(stageDir, this.installDir);
         }
       }
-      await rm4(stageDir, { recursive: true, force: true }).catch(() => {
+      await rm5(stageDir, { recursive: true, force: true }).catch(() => {
       });
-      await rm4(backupDir, { recursive: true, force: true }).catch(() => {
+      await rm5(backupDir, { recursive: true, force: true }).catch(() => {
       });
       const running = this.deps.runningCount();
       this.deps.log(`Agy Tasks 已成功热更新至 v${release.version}（当前运行任务数：${running}）`);
@@ -3479,11 +4017,11 @@ var Updater = class {
       });
       return this.status();
     } catch (err) {
-      await rm4(stageDir, { recursive: true, force: true }).catch(() => {
+      await rm5(stageDir, { recursive: true, force: true }).catch(() => {
       });
       if (backedUp && await exists2(backupDir)) {
         await syncPluginDirectory(backupDir, this.installDir).catch((re) => this.deps.log(`回滚原插件目录失败：${re.message}`));
-        await rm4(backupDir, { recursive: true, force: true }).catch(() => {
+        await rm5(backupDir, { recursive: true, force: true }).catch(() => {
         });
       }
       const classified = classifyError(err, "更新安装失败");
@@ -3515,11 +4053,11 @@ var Updater = class {
   /** 校验解压后的插件目录完整性与版本号一致性 */
   async validateExtractedPlugin(dir2, expectedVersion) {
     for (const rel of REQUIRED_FILES) {
-      if (!await exists2(path11.join(dir2, rel))) {
+      if (!await exists2(path12.join(dir2, rel))) {
         throw new Error(`安装包内容不完整，缺少 ${rel}`);
       }
     }
-    const manifest = JSON.parse(await readFile6(path11.join(dir2, "plugin.json"), "utf8"));
+    const manifest = JSON.parse(await readFile6(path12.join(dir2, "plugin.json"), "utf8"));
     if (manifest.name !== "agy-tasks") throw new Error("安装包插件名称不匹配");
     if (normalizeVersion(manifest.version ?? "") !== normalizeVersion(expectedVersion)) {
       throw new Error(`安装包内版本号（${manifest.version ?? "未知"}）与目标版本（${expectedVersion}）不一致`);
@@ -3798,19 +4336,20 @@ var WEB_IDLE = 15e4;
 var args = process.argv.slice(2);
 var stay = args.includes("--stay");
 var dir = args.find((a) => !a.startsWith("--")) || dataDir();
-var logFile = path12.join(dir, "daemon.log");
+var logFile = path13.join(dir, "daemon.log");
 var log = (m) => void appendFile(logFile, `${(/* @__PURE__ */ new Date()).toISOString()} ${m.replace(/\s+/g, " ").slice(0, 500)}
 `).catch(() => {
 });
 process.on("uncaughtException", (e) => log("异常：" + (e.stack ?? e.message)));
 process.on("unhandledRejection", (e) => log("异常：" + (e?.stack ?? String(e))));
-await mkdir6(dir, { recursive: true });
-if ((await stat6(logFile).catch(() => null))?.size > 1 << 20) await rm5(logFile, { force: true });
+await mkdir7(dir, { recursive: true });
+if ((await stat7(logFile).catch(() => null))?.size > 1 << 20) await rm6(logFile, { force: true });
 var token = Buffer.from(await secret(dir));
-var kv = fileKV(path12.join(dir, "data"));
+var kv = fileKV(path13.join(dir, "data"));
 var feed = new Feed();
 var store = new Store(kv, log);
-var s = new Service({ store, connect, dir, log, post: (event, payload) => feed.push(event, payload) });
+var client = new ClientTalks({ gemini: geminiDir, log });
+var s = new Service({ store, connect, dir, log, client, post: (event, payload) => feed.push(event, payload) });
 var updater = new Updater({
   currentVersion: "1.4.0",
   repo: "dadadedahuamao/agy-tasks",
@@ -3829,7 +4368,7 @@ var sockets = /* @__PURE__ */ new Set();
 var polled = 0;
 var web = new Web({
   key: token.toString(),
-  page: path12.join(path12.dirname(process.argv[1]), "board.html"),
+  page: path13.join(path13.dirname(process.argv[1]), "board.html"),
   log,
   call: async (method, params) => {
     if (method === "events") polled = Date.now();
@@ -3876,6 +4415,10 @@ var server = createServer3((socket) => {
     if (m.method === "events") polled = Date.now();
     try {
       await ready;
+      if (m.method === "client.hello") {
+        if (m.params?.token) s.hello(m.params);
+        return send({ id: m.id, result: { on: client.on, page: client.page, before: !!store.client?.page } });
+      }
       send({ id: m.id, result: (m.method === "web.open" ? await openWeb(!!m.params?.quiet) : await api(m.method, m.params)) ?? null });
     } catch (e) {
       const { code: code2, message } = e;
@@ -3897,7 +4440,7 @@ if (process.platform !== "win32") {
   const { connect: dial } = await import("node:net");
   const live = await new Promise((ok) => dial(address).on("connect", () => ok(true)).on("error", () => ok(false)));
   if (live) process.exit(0);
-  await rm5(address, { force: true });
+  await rm6(address, { force: true });
 }
 server.listen(address, () => {
   log(`启动 ${"1.4.0"}，进程 ${process.pid}`);
@@ -3914,6 +4457,9 @@ server.listen(address, () => {
   initCheck.unref?.();
 });
 for (const sig2 of ["SIGINT", "SIGTERM"]) process.on(sig2, () => void quit());
+setInterval(() => {
+  if (Date.now() - polled < 15e3 || tick % 8 === 0) void ready.then(() => s.follow()).catch((e) => log("读取客户端会话异常：" + e.message));
+}, 2e3);
 var tick = 0;
 setInterval(() => {
   tick++;

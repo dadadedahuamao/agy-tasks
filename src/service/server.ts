@@ -63,6 +63,26 @@ const tools = [
   { name: 'board_call', title: '操作看板', description: '供看板界面执行用户的操作。', inputSchema: call('执行的操作'), annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }, _meta: appOnly }
 ]
 
+/**
+ * 客户端支持插件页面时，左侧栏的看板由 page.ts 提供，只有它能跳转到会话。
+ * 这时不再声明整页入口，避免左侧栏出现两个看板；客户端没有加载插件页面时自动恢复
+ */
+let paged = false
+const startedAt = Date.now()
+const WAIT_PAGE = 6e4
+const listed = () => (paged ? tools.map((t) => (t.name === 'open_board' ? { ...t, _meta: { ...t._meta, 'com.google.antigravity/ui': { entrypoints: (t._meta as any)['com.google.antigravity/ui'].entrypoints.filter((e: { type: string }) => e.type !== 'global') } } } : t)) : tools)
+/** 核对左侧栏的看板由谁提供，有变化时返回 true。启动后的一分钟内沿用上次的结果，等页面加载 */
+async function checkPage() {
+  const s = await Promise.race([wire.call('client.hello', hello()), new Promise<undefined>((ok) => setTimeout(ok, 5000))]).catch(() => undefined)
+  if (!s) return false
+  const next = !!(s.page || (s.before && Date.now() - startedAt < WAIT_PAGE))
+  const changed = next !== paged
+  paged = next
+  return changed
+}
+/** 客户端启动插件进程时可能带上会话服务的地址，有的话一并报给后台 */
+const hello = () => ({ address: process.env.ANTIGRAVITY_LS_ADDRESS, token: process.env.ANTIGRAVITY_CSRF_TOKEN, exe: process.env.ANTIGRAVITY_AGENTAPI_EXE })
+
 const text = (s: string) => [{ type: 'text', text: s }]
 /** 在终端里也能看懂的任务概况 */
 async function summary() {
@@ -86,7 +106,7 @@ async function run(name: string, args: Record<string, any>) {
   if (name === 'board_read' || name === 'board_call') {
     const method = String(args.method ?? '')
     try {
-      if (name === 'board_read' && !READS.has(method)) throw new Error('不支持的读取 ' + method)
+      if ((name === 'board_read' && !READS.has(method)) || method.startsWith('client.')) throw new Error('不支持的读取 ' + method)
       return { content: [], structuredContent: { value: await wire.call(method, args.params) } }
     } catch (e) {
       const { message, code } = e as Error & { code?: string }
@@ -113,12 +133,15 @@ const handlers: Record<string, (p: any) => unknown> = {
     if (process.env.AGY_TASKS_DEBUG) void appendFile(process.env.AGY_TASKS_DEBUG, JSON.stringify({ ...p, argv: process.argv, exec: process.execPath, cwd: process.cwd(), env: Object.keys(process.env) }) + '\n').catch(() => {})
     return {
       protocolVersion: VERSIONS.includes(p?.protocolVersion) ? p.protocolVersion : VERSIONS[0],
-      capabilities: { tools: {}, resources: {} },
+      capabilities: { tools: { listChanged: true }, resources: {} },
       serverInfo: { name: 'agy-tasks', title: '任务看板', version: APP_VERSION }
     }
   },
   ping: () => ({}),
-  'tools/list': () => ({ tools }),
+  'tools/list': async () => {
+    if (shows) await checkPage()
+    return { tools: listed() }
+  },
   'tools/call': (p) => run(p.name, p.arguments ?? {}),
   'resources/list': () => ({ resources: [{ uri: BOARD, name: '任务看板', mimeType: PAGE }] }),
   'resources/templates/list': () => ({ resourceTemplates: [] }),
@@ -138,6 +161,10 @@ lines(process.stdin, async (m) => {
     send({ jsonrpc: '2.0', id: m.id, error: { code: (e as { rpc?: number }).rpc ?? -32603, message: (e as Error).message } })
   }
 })
+// 左侧栏的看板换了提供方时，通知客户端重新读取入口
+setInterval(() => {
+  if (shows) void checkPage().then((changed) => changed && send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }))
+}, 1e4).unref()
 process.stdin.on('end', () => {
   wire.close()
   process.exit(0)

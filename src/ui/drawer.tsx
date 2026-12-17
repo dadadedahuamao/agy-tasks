@@ -253,7 +253,7 @@ export function Archive({ list, x }: { list: TaskView[]; x: Actions }) {
                 .filter((t) => dayKey(doneAt(t)) === g)
                 .map((t) => (
                   <div class="arow" key={t.id}>
-                    <button class="grow" onClick={() => (t.run?.thread ? x.modal({ type: 'chat', id: t.id }) : x.modal({ type: 'edit', id: t.id }))}>
+                    <button class="grow" onClick={() => (t.run?.thread ? x.talk(t) : x.modal({ type: 'edit', id: t.id }))}>
                       <b class="trunc">{t.title}</b>
                       <span class="dim num">
                         {code(t)}，{projectName(t)}

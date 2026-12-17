@@ -71,7 +71,7 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
     'prompt.start': async (p) => {
       await s.refresh()
       const defaults = s.store.settings.taskDefaults
-      return s.startPrompt(p as PromptInput, { ...modelFor(s, defaults, {}), access: accessFor(s, defaults) })
+      return s.startPrompt(p as PromptInput, { ...modelFor(s, defaults, {}), access: accessFor(s, defaults) }, !!p.direct)
     },
     'task.save': async ({ where: at, ...p }) => {
       const r = await s.save(p as TaskInput)
@@ -89,7 +89,7 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
     'task.reply': (p) => s.reply(p.id, p.text),
     'task.decide': (p) => s.decide(p.id, p.request, p.decision),
     'task.answer': (p) => s.answer(p.id, p.request, p.answers),
-    'task.open': (p) => s.open(p.id),
+    'task.open': (p) => s.open(p.id, { embedded: !!p.embedded, direct: !!p.direct }),
     'task.tidy': (p) => s.tidy(p.id),
     'task.accept': (p) => s.accept(p.id),
     'task.reopen': (p) => s.reopen(p.id),

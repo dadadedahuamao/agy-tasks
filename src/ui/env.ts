@@ -1,6 +1,9 @@
 // 界面运行环境：时间、数据通道，以及按任务查询项目、目录和模型
-import type { Access, Folder, Meta, Prefer, Priority, TaskView, Workspace } from '../shared/types.ts'
+import type { Access, Folder, Meta, Prefer, Priority, Reason, TaskView, Workspace } from '../shared/types.ts'
 
+export const REASON: Record<Reason, string> = {
+  question: '等你确认', permission: '等你授权', review: '交付待验收', paused: '未报告完成', failed: '执行失败', stopped: '已停止', lost: '执行已中断'
+}
 export interface Api {
   request(name: string, input?: unknown): Promise<any>
   on(event: string, handler: (payload: any) => void): () => void
@@ -21,6 +24,12 @@ export const db: Meta & { prefer: Prefer; recent: string[]; folders: Folder[] } 
   recent: [],
   folders: []
 }
+
+/** 任务的会话在 Antigravity 客户端里进行，授权、停止和回复都在会话里完成 */
+export const inClient = (t: TaskView) => !!t.run?.client
+/** 待处理的原因。客户端会话停下后由用户自己看内容判断，不猜测含义 */
+export const reasonOf = (t: TaskView) =>
+  inClient(t) && ['question', 'paused', 'review'].includes(t.reason ?? 'review') ? '会话已停下' : REASON[t.reason ?? 'review']
 
 export const projectName = (t: TaskView) => db.projects.find((p) => p.id === t.projectId)?.name ?? t.projectName
 export const wsOf = (t: TaskView) => db.workspaces.find((w) => w.id === t.workspaceId)

@@ -1,4 +1,5 @@
-// 页面与后台之间的连接。嵌在 Antigravity 里时经由插件工具访问，在浏览器里直接请求本机后台
+// 页面与后台之间的连接。客户端左侧栏的看板由插件页面提供，可以跳转到会话；
+// 嵌在会话旁边时经由插件工具访问，在浏览器里直接请求本机后台
 import { READS } from '../shared/methods.ts'
 import type { Change, Changes } from '../shared/types.ts'
 import type { Api } from './env.ts'
@@ -67,6 +68,46 @@ async function inside(version: string, emit: (event: string, v: unknown) => void
   const openLink = (url: string) => host.ask('ui/open-link', { url }, 4000).then((r) => !r?.isError, () => false)
   return { call, where, show, openLink }
 }
+/** 客户端打开左侧栏的看板时，在地址里带上口令 */
+const pass = () => ((window as Json).__ANTIGRAVITY_SIDECAR_CONFIG__?.token as string | undefined) ?? new URLSearchParams(location.search).get('token') ?? ''
+/** 客户端左侧栏里的看板，由插件页面程序转发请求 */
+function sidebar(token: string) {
+  const post = (path: string, body?: unknown) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-sidecar-token': token }, body: JSON.stringify(body ?? {}) })
+  addEventListener('message', (e) => {
+    if (e.source !== parent || e.data?.type !== 'theme-change') return
+    const { themeType, cssVariables } = (e.data.payload ?? {}) as Json
+    dress({ theme: /dark|black/i.test(String(themeType)) || isDark(cssVariables?.['--background']) ? 'dark' : 'light' })
+  })
+  // 一直保持一个请求，让后台知道页面开着，可以从这里跳转到会话
+  void (async () => {
+    for (;;) {
+      const ok = await post('/hold').then((r) => r.ok, () => false)
+      if (!ok) await new Promise((r) => setTimeout(r, 3000))
+    }
+  })()
+  return {
+    where: 'page',
+    show: async () => false,
+    call: (async (method, params = {}) => {
+      const r = await post('/call', { method, params }).catch(() => null)
+      if (!r?.ok) throw failure({ message: '任务看板的后台没有响应', code: 'unavailable' })
+      const m = await r.json()
+      if (m.error) throw failure(m.error)
+      return m.value
+    }) as Call,
+    openLink: async (url: string) => {
+      parent.postMessage({ type: 'open-external', payload: { url } }, '*')
+      return true
+    },
+    /** 让客户端整页切换到左侧栏里的会话 */
+    jump: (conversationId: string) => parent.postMessage({ type: 'toggle-conversation', payload: { conversationId } }, '*')
+  }
+}
+/** 客户端给出的背景色是不是深色 */
+function isDark(color: unknown) {
+  const m = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})/i.exec(String(color ?? '').trim())
+  return !!m && m.slice(1, 4).reduce((n, x) => n + parseInt(x, 16), 0) < 384
+}
 const outside = (): { openLink?: Api['openLink']; call: Call; where: string; show: (uri: string) => Promise<boolean> } => ({
   where: 'web',
   show: async () => false,
@@ -89,7 +130,9 @@ export async function open(version: string): Promise<Api> {
     else if (event === 'focus') early.set(event, v)
   }
   const embedded = parent !== window
-  const { call, where, show, openLink } = embedded ? await inside(version, emit) : outside()
+  const token = embedded ? pass() : ''
+  const bar = token ? sidebar(token) : undefined
+  const { call, where, show, openLink } = bar ?? (embedded ? await inside(version, emit) : outside())
 
   /* 定时取回变化。页面隐藏时停下，重新显示时立刻补上 */
   let seq = 0
@@ -114,6 +157,11 @@ export async function open(version: string): Promise<Api> {
       if (r.reset) emit('reset', null)
       for (const c of r.list) {
         note(c)
+        // 从会话旁边或浏览器里的看板打开会话时，由左侧栏的看板跳转。间隔太久的不再处理
+        if (c[0] === 'jump') {
+          if (bar && Date.now() - c[1].at < 15e3) bar.jump(c[1].conversation)
+          continue
+        }
         emit(c[0], c[1])
       }
       later()
@@ -137,6 +185,12 @@ export async function open(version: string): Promise<Api> {
         const { uri } = await call(name, input)
         if (!(await show(uri))) await call(name, { ...(input as object), direct: true })
         return
+      }
+      if (name === 'task.open' || name === 'prompt.start') {
+        const r = await call(name, { ...(input as object), embedded, direct: !!bar })
+        if (bar && r?.conversation) bar.jump(r.conversation)
+        else later(FAST)
+        return r
       }
       const r = await call(name, ['snapshot', 'ui.save', 'task.save'].includes(name) ? { ...(input as object), where } : input)
       if (name === 'snapshot') {

@@ -44,7 +44,7 @@ export async function browse(given: string | undefined, added: (p: string) => bo
 }
 
 /** Antigravity 客户端里的项目，以及它们的本机文件夹。只读取，不修改 */
-export async function clientProjects(): Promise<{ name: string; roots: string[] }[]> {
+export async function clientProjects(): Promise<{ id: string; name: string; roots: string[] }[]> {
   const dir = path.join(geminiDir(), 'config', 'projects')
   const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith('.json'))
   const out = await Promise.all(
@@ -64,7 +64,7 @@ export async function clientProjects(): Promise<{ name: string; roots: string[] 
           }
         }
         walk(p.projectResources)
-        return roots.length ? { name: String(p.name || path.basename(roots[0]!)), roots } : null
+        return roots.length ? { id: String(p.id || f.slice(0, -5)), name: String(p.name || path.basename(roots[0]!)), roots } : null
       } catch {
         return null
       }

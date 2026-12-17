@@ -109,3 +109,37 @@ test('后台随会话一起被结束时，其他会话接管并接着执行', { 
   const d = (await b.tool('board_read', { method: 'detail', params: { id: t.id } })).structuredContent.value
   assert.ok(d.feed.some((f: any) => f.text === '自动接着执行'), JSON.stringify(d.feed))
 })
+
+test('客户端左侧栏的看板页面：核对口令，转发请求，接管整页入口', { skip: !existsSync(path.join(plugin, 'dist/page.mjs')) && '还没有构建' }, async () => {
+  const home = temp()
+  const base = { AGY_TASKS_HOME: home, AGY_TASKS_AGY: path.join(root, 'test/agy.mjs'), AGY_TASKS_GEMINI: home, FAKE_ROOT: repo(), FAKE_STATE: path.join(home, 'threads.json') }
+  const config = JSON.parse(readFileSync(path.join(plugin, 'sidecars/board/sidecar.json'), 'utf8'))
+  assert.equal(config.ui_config.views[0].entrypoint, 'SIDECAR_UI_ENTRYPOINT_SIDEBAR')
+  const port = 20000 + Math.floor(Math.random() * 20000)
+  const p = spawn(process.execPath, config.args, {
+    cwd: path.join(plugin, 'sidecars/board'), stdio: 'ignore',
+    env: { ...process.env, ...base, ANTIGRAVITY_SIDECAR_WEB_PORT: String(port), ANTIGRAVITY_SIDECAR_UI_TOKEN: 'pass', ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:9', ANTIGRAVITY_CSRF_TOKEN: 'secret' }
+  })
+  open.push({ close: () => void p.kill() })
+  const at = `http://127.0.0.1:${port}`
+  await until(() => fetch(at).then(() => true, () => false), 15e3)
+  assert.equal((await fetch(at + '/')).status, 401)
+  const page = await fetch(at + '/?token=pass')
+  assert.match(await page.text(), /<div id="app">/)
+  assert.match(page.headers.get('content-security-policy')!, /default-src 'none'/)
+  const call = async (method: string, token = 'pass') => fetch(at + '/call', { method: 'POST', headers: { 'x-sidecar-token': token }, body: JSON.stringify({ method }) })
+  assert.equal((await call('snapshot', 'x')).status, 401)
+  const snap = (await (await call('snapshot')).json()) as any
+  assert.deepEqual([snap.value.tasks, snap.value.client], [[], 'on'])
+  assert.match(((await (await call('client.hello')).json()) as any).error.message, /不支持/)
+
+  // 页面开着时，左侧栏不再出现第二个看板
+  const c = client(base)
+  await c.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: { extensions: { 'io.modelcontextprotocol/ui': {} } } })
+  const entries = async () => (await c.rpc('tools/list')).result.tools[0]._meta['com.google.antigravity/ui'].entrypoints.map((e: any) => e.type)
+  assert.deepEqual(await entries(), ['global', 'aux_pane'])
+  const stop = new AbortController()
+  void fetch(at + '/hold', { method: 'POST', headers: { 'x-sidecar-token': 'pass' }, signal: stop.signal }).catch(() => {})
+  await until(async () => (await entries()).length === 1, 5000)
+  stop.abort()
+})

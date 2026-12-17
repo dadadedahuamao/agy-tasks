@@ -158,7 +158,7 @@ test('浏览文件夹，读取客户端里的项目', async () => {
   put('c', { id: 'c', name: '已归档', archived: true, projectResources: { resources: [{ folder: { folderUri: pathToFileURL(root).href } }] } })
   put('d', '{坏的')
   process.env.AGY_TASKS_GEMINI = home
-  assert.deepEqual(await clientProjects(), [{ name: '商城', roots: [root, home] }])
+  assert.deepEqual(await clientProjects(), [{ id: 'a', name: '商城', roots: [root, home] }])
   delete process.env.AGY_TASKS_GEMINI
 })
 

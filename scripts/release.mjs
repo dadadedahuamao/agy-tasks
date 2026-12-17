@@ -10,7 +10,7 @@ const at = (...p) => path.join(root, ...p)
 const REPO = 'dadadedahuamao/agy-tasks'
 const PLUGIN_NAME = 'agy-tasks'
 const SEMVER_RE = /^\d+\.\d+\.\d+$/
-const REQUIRED_FILES = ['plugin.json', 'mcp_config.json', 'dist/board.html', 'dist/server.mjs', 'dist/daemon.mjs']
+const REQUIRED_FILES = ['plugin.json', 'mcp_config.json', 'dist/board.html', 'dist/server.mjs', 'dist/daemon.mjs', 'dist/page.mjs', 'sidecars/board/sidecar.json', 'sidecars/board/main.mjs']
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
