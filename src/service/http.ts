@@ -2,6 +2,7 @@
 import { execFile } from 'node:child_process'
 import http from 'node:http'
 import https from 'node:https'
+import type net from 'node:net'
 import tls from 'node:tls'
 
 /** 代理端点解析结果 */
@@ -12,6 +13,13 @@ export interface ProxyConfig {
   auth?: string
   bypass: string[]
   source: string
+}
+
+/** 代理感知请求客户端构造选项 */
+export interface ProxyFetchOptions {
+  log?: (message: string) => void
+  detectProxy?: (targetHostname: string) => Promise<ProxyConfig | null>
+  openTunnel?: (proxy: ProxyConfig, targetHost: string, targetPort: number, signal?: AbortSignal) => Promise<net.Socket>
 }
 
 const PROXY_CACHE_TTL_MS = 30_000
@@ -157,6 +165,14 @@ function buildResponse(status: number, headers: http.IncomingHttpHeaders, body: 
 function openProxyTunnel(proxy: ProxyConfig, targetHost: string, targetPort: number, signal?: AbortSignal): Promise<tls.TLSSocket> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(Object.assign(new Error('请求已取消'), { name: 'AbortError' }))
+    let settled = false
+    let tlsSocket: tls.TLSSocket | undefined
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', onAbort)
+      fn()
+    }
     const headers: Record<string, string> = { Host: `${targetHost}:${targetPort}` }
     if (proxy.auth) headers['Proxy-Authorization'] = proxy.auth
     const req = http.request({
@@ -168,23 +184,28 @@ function openProxyTunnel(proxy: ProxyConfig, targetHost: string, targetPort: num
     })
     const onAbort = () => {
       req.destroy()
-      reject(Object.assign(new Error('连接代理超时'), { name: 'AbortError' }))
+      tlsSocket?.destroy()
+      finish(() => reject(Object.assign(new Error('连接代理超时'), { name: 'AbortError' })))
     }
     signal?.addEventListener('abort', onAbort, { once: true })
-    req.on('connect', (res, socket) => {
-      signal?.removeEventListener('abort', onAbort)
+    req.on('connect', (res, socket, head) => {
+      if (settled) {
+        socket.destroy()
+        return
+      }
       if (res.statusCode !== 200) {
         socket.destroy()
-        return reject(new Error(`代理隧道建立失败（HTTP ${res.statusCode}）`))
+        return finish(() => reject(new Error(`代理隧道建立失败（HTTP ${res.statusCode}）`)))
       }
-      const tlsSocket = tls.connect({ socket, servername: targetHost })
-      tlsSocket.once('error', (err) => reject(err))
-      tlsSocket.once('secureConnect', () => resolve(tlsSocket))
+      if (head?.length) socket.unshift(head)
+      tlsSocket = tls.connect({ socket, servername: targetHost })
+      tlsSocket.once('error', (err) => {
+        tlsSocket?.destroy()
+        finish(() => reject(err))
+      })
+      tlsSocket.once('secureConnect', () => finish(() => resolve(tlsSocket!)))
     })
-    req.on('error', (err) => {
-      signal?.removeEventListener('abort', onAbort)
-      reject(err)
-    })
+    req.on('error', (err) => finish(() => reject(err)))
     req.end()
   })
 }
@@ -194,23 +215,24 @@ async function sendOnce(
   target: URL,
   headers: Record<string, string>,
   proxy: ProxyConfig | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  openTunnel: (proxy: ProxyConfig, targetHost: string, targetPort: number, signal?: AbortSignal) => Promise<net.Socket> = openProxyTunnel
 ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
   const isHttps = target.protocol === 'https:'
   const port = Number(target.port) || (isHttps ? 443 : 80)
 
   if (proxy && isHttps) {
-    const tlsSocket = await openProxyTunnel(proxy, target.hostname, port, signal)
+    const tlsSocket = await openTunnel(proxy, target.hostname, port, signal)
     return new Promise((resolve, reject) => {
-      const req = https.request(
+      // 使用 http.request 且不传 agent，确保复用已建立的 TLS 隧道套接字而非绕过代理直连
+      const req = http.request(
         {
           hostname: target.hostname,
           port,
           path: target.pathname + target.search,
           method: 'GET',
-          headers: { ...headers, Connection: 'close' },
-          createConnection: () => tlsSocket,
-          agent: false
+          headers: { Host: target.host, ...headers, Connection: 'close' },
+          createConnection: () => tlsSocket
         },
         (res) => {
           const chunks: Buffer[] = []
@@ -233,6 +255,7 @@ async function sendOnce(
       signal?.addEventListener('abort', onAbort, { once: true })
       req.on('error', (err) => {
         signal?.removeEventListener('abort', onAbort)
+        tlsSocket.destroy()
         reject(err)
       })
       req.on('close', () => signal?.removeEventListener('abort', onAbort))
@@ -278,7 +301,11 @@ async function sendOnce(
 }
 
 /** 创建自动适配系统代理与环境变量代理的 fetch 兼容实现 */
-export function createProxyAwareFetch(log?: (message: string) => void): typeof fetch {
+export function createProxyAwareFetch(logOrOpts?: ((message: string) => void) | ProxyFetchOptions): typeof fetch {
+  const opts: ProxyFetchOptions = typeof logOrOpts === 'function' ? { log: logOrOpts } : (logOrOpts ?? {})
+  const log = opts.log
+  const resolveProxy = opts.detectProxy ?? detectProxy
+  const openTunnel = opts.openTunnel ?? openProxyTunnel
   return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const initialUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     const signal = init?.signal ?? undefined
@@ -294,15 +321,15 @@ export function createProxyAwareFetch(log?: (message: string) => void): typeof f
     let currentHeaders = { ...baseHeaders }
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const proxy = await detectProxy(currentUrl.hostname)
+      const proxy = await resolveProxy(currentUrl.hostname)
       let raw: { status: number; headers: http.IncomingHttpHeaders; body: Buffer }
       try {
-        raw = await sendOnce(currentUrl, currentHeaders, proxy, signal)
+        raw = await sendOnce(currentUrl, currentHeaders, proxy, signal, openTunnel)
       } catch (err) {
         // 若通过代理失败且未主动取消，则自动降级尝试直连一次
         if (proxy && (err as Error)?.name !== 'AbortError') {
           log?.(`通过代理（${proxy.source}: ${proxy.url}）请求 ${currentUrl.hostname} 失败（${(err as Error).message}），尝试直连回退`)
-          raw = await sendOnce(currentUrl, currentHeaders, null, signal)
+          raw = await sendOnce(currentUrl, currentHeaders, null, signal, openTunnel)
         } else {
           throw err
         }
