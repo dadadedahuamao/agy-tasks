@@ -2,13 +2,24 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agy-tasks",
   "displayName": "任务看板",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "把要做的事写成任务，交给 agy 在各个项目里执行。进度、等你确认的问题和改动都集中在一个看板里。",
   "logo": "assets/logo.svg",
-  "author": { "name": "dadadedahuamao" },
+  "author": {
+    "name": "dadadedahuamao"
+  },
   "homepage": "https://github.com/dadadedahuamao/agy-tasks",
   "repository": "https://github.com/dadadedahuamao/agy-tasks",
   "license": "SEE LICENSE IN LICENSE",
-  "keywords": ["任务", "看板", "tasks", "kanban"],
-  "suggestedPrompts": ["打开任务看板", "看看有哪些任务在等我处理", "把这件事记到任务看板"]
+  "keywords": [
+    "任务",
+    "看板",
+    "tasks",
+    "kanban"
+  ],
+  "suggestedPrompts": [
+    "打开任务看板",
+    "看看有哪些任务在等我处理",
+    "把这件事记到任务看板"
+  ]
 }
