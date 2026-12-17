@@ -653,3 +653,28 @@ test('新建任务默认设置持久化并在会话建单 tool.create 中生效�
   assert.equal(t3.access, 'auto')
   assert.equal(t3.priority, 'high')
 })
+
+test('支持按已有 sessionId 绑定建单，不发送新消息且防重复绑定', async () => {
+  const { s, dir, store, files, clock, sent } = await setup()
+  const { Feed, makeApi } = await import('../src/service/api.ts')
+  const api = makeApi(s, new Feed())
+  files.set('conv-existing', { at: clock.t, open: true })
+
+  const created = (await api('tool.create', {
+    title: '绑定已有 agy 会话',
+    project: dir,
+    sessionId: 'conversation://conv-existing'
+  })) as { status: string; sessionId: string }
+  assert.equal(created.status, '进行中')
+  assert.equal(created.sessionId, 'conv-existing')
+  const task = [...store.tasks.values()].find((t) => t.title === '绑定已有 agy 会话')!
+  assert.equal(task.run?.thread, 'conv-existing')
+  assert.equal(task.run?.outside, true)
+  assert.equal(task.run?.reported, true)
+  assert.deepEqual(sent('session/prompt'), [], '绑定已有会话时不得发送新消息')
+
+  await assert.rejects(
+    () => api('tool.create', { title: '重复绑定', project: dir, sessionId: 'conv-existing' }),
+    /已关联到任务/
+  )
+})

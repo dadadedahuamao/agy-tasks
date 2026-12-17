@@ -185,16 +185,23 @@ async function create(s: Service, p: Params) {
     effort: typeof p.effort === 'string' ? p.effort : undefined
   })
   const access = accessFor(s, defaults, typeof p.access === 'string' ? p.access : undefined)
+  const rawSessionId =
+    typeof p.sessionId === 'string' && p.sessionId.trim()
+      ? p.sessionId.trim()
+      : typeof p.conversationId === 'string' && p.conversationId.trim()
+        ? p.conversationId.trim()
+        : ''
   const r = await s.save({
     title: p.title, desc: p.description ?? '', accept: (Array.isArray(p.acceptance) ? p.acceptance : []).map((text: unknown) => ({ text: String(text), done: false })),
     projectId: w.projectId, workspaceId: w.id, ...chosenModel, access, priority,
-    worktree: !!p.worktree, start: p.start, due: p.due, run: !!p.run
+    worktree: !!p.worktree, start: p.start, due: p.due, run: rawSessionId ? false : !!p.run,
+    ...(rawSessionId ? { sessionId: rawSessionId } : {})
   })
   const created = s.store.tasks.get(r.task.id)!
   console.info(
-    `agy-tasks tool.create 已建单：${code(created)} ${created.title}（${created.projectName}，model=${created.model ?? 'default'}，effort=${created.effort ?? 'default'}，access=${created.access}，priority=${created.priority}，run=${!!p.run}）`
+    `agy-tasks tool.create 已建单：${code(created)} ${created.title}（${created.projectName}，model=${created.model ?? 'default'}，effort=${created.effort ?? 'default'}，access=${created.access}，priority=${created.priority}，run=${!rawSessionId && !!p.run}${rawSessionId ? `，sessionId=${created.run?.thread ?? rawSessionId}` : ''}）`
   )
-  return { ...line(created), error: r.error }
+  return { ...line(created), ...(rawSessionId ? { sessionId: created.run?.thread ?? rawSessionId } : {}), error: r.error }
 }
 function list(s: Service, p: Params) {
   const all = [...s.store.tasks.values()].filter((t) => !t.archivedAt && (!p.status || t.status === p.status)).sort((a, b) => b.updatedAt - a.updatedAt)

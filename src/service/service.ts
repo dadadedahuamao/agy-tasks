@@ -409,6 +409,51 @@ export class Service {
       .slice(0, 30)
       .map((a) => ({ ...a, text: a.text || '与图片一致' }))
   }
+  /** 从会话编号或 conversation:// 链接中提取纯 agy 会话编号 */
+  static normalizeSessionId(raw: string): string {
+    const text = raw.trim()
+    if (!text) return ''
+    return text.replace(/^conversation:\/\//i, '').trim()
+  }
+  /** 将新建任务直接绑定到已有 agy 会话，仅只读探查与追踪而不发送新消息 */
+  private async attachExistingSession(t: Task, w: Workspace, sessionId: string, stamp: { at: number; open: boolean }): Promise<TaskView> {
+    const now = this.now()
+    const busy = await this.talks.busy(sessionId).catch(() => false)
+    const going = busy || (stamp.open && now - stamp.at < QUIET * this.pace)
+    const run: Run = {
+      branch: w.branch,
+      path: w.path,
+      thread: sessionId,
+      outside: going ? true : undefined,
+      stamp: stamp.at,
+      startedAt: now,
+      reported: true,
+      now: going ? '已有会话正在处理' : '已关联已有会话',
+      calls: [],
+      feed: [],
+      files: [],
+      messages: []
+    }
+    run.base = await this.git.head(w.path)
+    pushFeed(run, { at: now, kind: 'start', text: '关联已有 agy 会话', detail: run.branch || run.path })
+    Object.assign(t, { status: 'running', reason: undefined, doneAt: undefined, run })
+    if (going) {
+      this.touch(t)
+    } else {
+      const talk = await this.read(run).catch(() => undefined)
+      if (talk) {
+        run.said = talk.users.map(brief)
+        run.messages = talk.messages
+        this.settle(t, { last: talk.last })
+      } else {
+        this.pend(t, 'review', '已关联已有会话，请检查当前结果。', { kind: 'done', text: '已关联已有会话' })
+      }
+    }
+    void this.collect(t)
+    this.log(`已将任务 ${code(t)} 绑定到已有 agy 会话：${sessionId}（状态：${t.status}${t.reason ? `/${t.reason}` : ''}）`)
+    return this.view(t)
+  }
+  /** 创建或更新任务；创建时传入 sessionId 可直接绑定已有 agy 会话而不启动新会话 */
   async save(v: TaskInput): Promise<{ task: TaskView; error?: string }> {
     this.writable()
     const title = String(v.title ?? '').trim().slice(0, 120)
@@ -430,10 +475,27 @@ export class Service {
     const extra = { ...common, ...place, worktree: !!v.worktree }
     if (old) return { task: this.view(this.touch(Object.assign(old, extra))) }
 
+    const rawSessionId = typeof v.sessionId === 'string' ? v.sessionId.trim() : ''
+    let attached: { sessionId: string; stamp: { at: number; open: boolean } } | undefined
+    if (rawSessionId) {
+      const sessionId = Service.normalizeSessionId(rawSessionId)
+      if (!sessionId) throw new UserError('请提供有效的 agy 会话编号', 'invalid_params')
+      const conflict = [...this.store.tasks.values()].find(
+        (x) => !x.archivedAt && (x.status === 'running' || x.status === 'pending') && x.run?.thread === sessionId
+      )
+      if (conflict) throw new UserError(`该会话已关联到任务 ${code(conflict)}`, 'conflict')
+      const stamp = await this.talks.stamp(sessionId)
+      if (!stamp) throw new UserError('未找到指定的 agy 会话，请确认会话编号是否正确', 'invalid_params')
+      attached = { sessionId, stamp }
+    }
+
     const now = this.now()
     const no = this.store.takeNo()
     const t = { id: `t${no}-${now.toString(36)}`, no, status: 'todo', createdAt: now, updatedAt: now, ...extra } as Task
     this.store.tasks.set(t.id, t)
+    if (attached) {
+      return { task: await this.attachExistingSession(t, w!, attached.sessionId, attached.stamp) }
+    }
     this.touch(t)
     if (!v.run) return { task: this.view(t) }
     try {
