@@ -64,7 +64,7 @@ const Place = ({ t }: { t: TaskView }) => {
   )
 }
 
-/** 渲染任务卡片底部的核心操作按钮（每张卡片最多 2 个，左次右主） */
+/** 渲染任务卡片底部的核心操作按钮（每张卡片最多 2 个，进行中「打开会话」使用白色次按钮） */
 function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compact?: boolean }) {
   const busy = x.busy
   const r = t.run
@@ -91,7 +91,7 @@ function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compa
     return (
       <>
         {!r?.outside && actBtn('danger', 'square', '停止', () => x.modal({ type: 'stop', id: t.id }))}
-        {openBtn('primary')}
+        {openBtn('')}
       </>
     )
   }
