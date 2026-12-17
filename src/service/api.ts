@@ -118,6 +118,7 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
     'update.status': () => updater?.status() ?? { phase: 'idle', currentVersion: typeof APP_VERSION === 'string' ? APP_VERSION : '1.1.0', available: false },
     'update.check': (p) => updater?.check({ force: !!p.force, silent: !!p.silent }) ?? { phase: 'idle', currentVersion: typeof APP_VERSION === 'string' ? APP_VERSION : '1.1.0', available: false },
     'update.install': () => updater?.install() ?? { phase: 'idle', currentVersion: typeof APP_VERSION === 'string' ? APP_VERSION : '1.1.0', available: false },
+    'update.dismiss': (p) => updater?.dismiss(typeof p.version === 'string' ? p.version : undefined) ?? { phase: 'idle', currentVersion: typeof APP_VERSION === 'string' ? APP_VERSION : '1.1.0', available: false },
     'tool.create': (p) => create(s, p),
     'tool.list': (p) => list(s, p)
   }

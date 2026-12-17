@@ -3125,6 +3125,7 @@ function makeApi(s2, feed2, saveUi = () => {
     "update.status": () => updater2?.status() ?? { phase: "idle", currentVersion: true ? "1.5.0" : "1.1.0", available: false },
     "update.check": (p) => updater2?.check({ force: !!p.force, silent: !!p.silent }) ?? { phase: "idle", currentVersion: true ? "1.5.0" : "1.1.0", available: false },
     "update.install": () => updater2?.install() ?? { phase: "idle", currentVersion: true ? "1.5.0" : "1.1.0", available: false },
+    "update.dismiss": (p) => updater2?.dismiss(typeof p.version === "string" ? p.version : void 0) ?? { phase: "idle", currentVersion: true ? "1.5.0" : "1.1.0", available: false },
     "tool.create": (p) => create(s2, p),
     "tool.list": (p) => list(s2, p)
   };
@@ -3868,7 +3869,8 @@ var Updater = class {
           lastCheckedAt: typeof saved.lastCheckedAt === "number" ? saved.lastCheckedAt : void 0,
           lastAttemptAt: typeof saved.lastAttemptAt === "number" ? saved.lastAttemptAt : void 0,
           etag: typeof saved.etag === "string" ? saved.etag : void 0,
-          latest: this.sanitizeRelease(saved.latest)
+          latest: this.sanitizeRelease(saved.latest),
+          dismissedVersion: typeof saved.dismissedVersion === "string" ? normalizeVersion(saved.dismissedVersion) || void 0 : void 0
         };
       }
       if (this.cache.latest && isNewerVersion(this.cache.latest.version, this.state.currentVersion)) {
@@ -3876,11 +3878,13 @@ var Updater = class {
           phase: "available",
           available: true,
           latest: this.cache.latest,
-          lastCheckedAt: this.cache.lastCheckedAt
+          lastCheckedAt: this.cache.lastCheckedAt,
+          dismissedVersion: this.cache.dismissedVersion
         });
         this.deps.log(`已从本地缓存恢复新版提醒：v${this.cache.latest.version}`);
       } else {
         this.state.lastCheckedAt = this.cache.lastCheckedAt;
+        this.state.dismissedVersion = this.cache.dismissedVersion;
       }
     } catch (err) {
       this.deps.log(`读取更新缓存失败：${err.message}`);
@@ -3893,6 +3897,17 @@ var Updater = class {
       ...this.state,
       runningCount: Math.max(0, this.deps.runningCount())
     };
+  }
+  /** 记录用户忽略的更新版本号，使右下角浮卡不再主动弹出同一版本 */
+  async dismiss(version) {
+    await this.init();
+    const target = normalizeVersion(version ?? this.state.latest?.version ?? this.cache.latest?.version ?? "");
+    if (!target) return this.status();
+    this.cache.dismissedVersion = target;
+    await this.persistCache();
+    this.deps.log(`用户已忽略版本更新浮卡提醒：v${target}`);
+    this.setState({ dismissedVersion: target });
+    return this.status();
   }
   /** 判断当前是否到达下一次后台自动检测或失败重试时间 */
   shouldAutoCheck() {

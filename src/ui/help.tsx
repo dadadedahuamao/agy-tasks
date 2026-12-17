@@ -1,5 +1,5 @@
 // 看板下拉菜单、新版关于页（含自动更新交互）与问题反馈弹窗
-import { useRef, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { UpdateState } from '../shared/types.ts'
 import { formatBytes } from '../shared/update.ts'
 import type { Actions, ModalState, PopState, Theme } from './app.tsx'
@@ -374,5 +374,157 @@ export function Help({ openLink, x, modal, pop, say, theme, update, onCheckUpdat
         </div>
       )}
     </Modal>
+  )
+}
+
+/** 格式化右下角浮卡的安装阶段进度文案 */
+function toastStageText(stage: UpdateState['stage'], pct: number): string {
+  if (stage === 'verifying') return `正在校验 SHA-256 文件完整性… ${pct}%`
+  if (stage === 'installing') return `正在安装新版本插件… ${pct}%`
+  return `正在下载更新包… ${pct}%`
+}
+
+/** 右下角悬浮更新推送卡片（支持新版本提醒、原地进度展示与忽略此版本） */
+export function UpdateToast({
+  update,
+  modalOpen,
+  onInstallUpdate,
+  onDismissUpdate,
+  onOpenAbout,
+  runningCount
+}: {
+  update: UpdateState
+  modalOpen: boolean
+  onInstallUpdate: () => void
+  onDismissUpdate: (version: string) => void
+  onOpenAbout: () => void
+  runningCount: number
+}) {
+  const [hiddenUpdating, setHiddenUpdating] = useState(false)
+  const [ackDoneVer, setAckDoneVer] = useState('')
+  const [dismissedErrKey, setDismissedErrKey] = useState('')
+  const prevPhaseRef = useRef(update.phase)
+
+  useEffect(() => {
+    if (update.phase === 'updating' && prevPhaseRef.current !== 'updating') {
+      setHiddenUpdating(false)
+    }
+    if (update.phase !== 'error' && dismissedErrKey) {
+      setDismissedErrKey('')
+    }
+    prevPhaseRef.current = update.phase
+  }, [update.phase, dismissedErrKey])
+
+  if (modalOpen) return null
+
+  const currentVer = update.currentVersion || APP_VERSION
+  const targetVer = update.phase === 'done' ? update.installedVersion || update.latest?.version || '' : update.latest?.version || ''
+  if (!targetVer) return null
+
+  const isDismissed = !!update.dismissedVersion && update.dismissedVersion === targetVer
+  const errKey = `${targetVer}|${update.errorTitle || ''}|${update.errorMessage || ''}`
+  const busyCount = Math.max(runningCount, update.runningCount ?? 0)
+
+  const shouldShow =
+    (update.phase === 'available' && update.available && !isDismissed) ||
+    (update.phase === 'updating' && !hiddenUpdating) ||
+    (update.phase === 'done' && ackDoneVer !== targetVer) ||
+    (update.phase === 'error' && update.available && dismissedErrKey !== errKey)
+
+  if (!shouldShow) return null
+
+  const pct = Math.max(0, Math.min(100, Math.round(update.progress ?? 0)))
+  const dotCls =
+    update.phase === 'done'
+      ? 'success'
+      : update.phase === 'error'
+        ? 'error'
+        : update.phase === 'updating'
+          ? 'pulse'
+          : 'neutral'
+
+  const title =
+    update.phase === 'done'
+      ? '任务看板更新完成'
+      : update.phase === 'updating'
+        ? '正在更新任务看板'
+        : update.phase === 'error'
+          ? update.errorTitle || '任务看板更新失败'
+          : '发现任务看板新版本'
+
+  const summary =
+    update.phase === 'done'
+      ? update.deferred || busyCount > 0
+        ? `已安装 v${targetVer}，待当前运行中的任务结束后刷新页面即可生效。`
+        : `已热更新至 v${targetVer}，立即刷新页面即可使用新版本。`
+      : update.phase === 'error'
+        ? update.errorMessage || '请检查网络或代理设置后重试。'
+        : update.latest?.notes || '包含功能优化与问题修复，点击立即更新即可一键热更新。'
+
+  return (
+    <div class="update-toast" role="status" aria-live="polite" data-phase={update.phase}>
+      <div class="ut-head">
+        <div class="ut-title-wrap">
+          <span class={`ut-dot ${dotCls}`} />
+          <span>{title}</span>
+        </div>
+        <div class="ut-head-right">
+          <span class="ut-ver-pill">v{currentVer} → v{targetVer}</span>
+          {update.phase === 'updating' && (
+            <button type="button" class="ut-close" title="收起（后台继续安装）" aria-label="关闭" onClick={() => setHiddenUpdating(true)}>
+              ×
+            </button>
+          )}
+        </div>
+      </div>
+
+      {update.phase === 'updating' ? (
+        <div class="ut-progress-wrap">
+          <div class="ut-msg">{toastStageText(update.stage, pct)}</div>
+          <div class="ut-progress-track">
+            <div class="ut-progress-bar" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      ) : (
+        <div class="ut-msg">{summary}</div>
+      )}
+
+      {update.phase !== 'updating' && (
+        <div class="ut-actions">
+          {update.phase === 'done' ? (
+            <>
+              <button type="button" class="ut-btn secondary" onClick={() => setAckDoneVer(targetVer)}>
+                知道了
+              </button>
+              <button type="button" class="ut-btn primary" onClick={() => location.reload()}>
+                立即刷新
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                class="ut-btn ghost"
+                onClick={() => {
+                  if (update.phase === 'error') {
+                    setDismissedErrKey(errKey)
+                  } else {
+                    onDismissUpdate(targetVer)
+                  }
+                }}
+              >
+                忽略此版本
+              </button>
+              <button type="button" class="ut-btn secondary" onClick={onOpenAbout}>
+                更新说明
+              </button>
+              <button type="button" class="ut-btn primary" onClick={onInstallUpdate}>
+                {update.phase === 'error' ? '重试更新' : '立即更新'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   )
 }

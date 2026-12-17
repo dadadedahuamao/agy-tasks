@@ -26,6 +26,7 @@ interface PersistedUpdateCache {
   lastAttemptAt?: number
   etag?: string
   latest?: UpdateRelease
+  dismissedVersion?: string
 }
 
 /** agy 插件命令行执行函数签名 */
@@ -186,7 +187,8 @@ export class Updater {
           lastCheckedAt: typeof saved.lastCheckedAt === 'number' ? saved.lastCheckedAt : undefined,
           lastAttemptAt: typeof saved.lastAttemptAt === 'number' ? saved.lastAttemptAt : undefined,
           etag: typeof saved.etag === 'string' ? saved.etag : undefined,
-          latest: this.sanitizeRelease(saved.latest)
+          latest: this.sanitizeRelease(saved.latest),
+          dismissedVersion: typeof saved.dismissedVersion === 'string' ? normalizeVersion(saved.dismissedVersion) || undefined : undefined
         }
       }
       if (this.cache.latest && isNewerVersion(this.cache.latest.version, this.state.currentVersion)) {
@@ -194,11 +196,13 @@ export class Updater {
           phase: 'available',
           available: true,
           latest: this.cache.latest,
-          lastCheckedAt: this.cache.lastCheckedAt
+          lastCheckedAt: this.cache.lastCheckedAt,
+          dismissedVersion: this.cache.dismissedVersion
         })
         this.deps.log(`已从本地缓存恢复新版提醒：v${this.cache.latest.version}`)
       } else {
         this.state.lastCheckedAt = this.cache.lastCheckedAt
+        this.state.dismissedVersion = this.cache.dismissedVersion
       }
     } catch (err) {
       this.deps.log(`读取更新缓存失败：${(err as Error).message}`)
@@ -212,6 +216,18 @@ export class Updater {
       ...this.state,
       runningCount: Math.max(0, this.deps.runningCount())
     }
+  }
+
+  /** 记录用户忽略的更新版本号，使右下角浮卡不再主动弹出同一版本 */
+  async dismiss(version?: string): Promise<UpdateState> {
+    await this.init()
+    const target = normalizeVersion(version ?? this.state.latest?.version ?? this.cache.latest?.version ?? '')
+    if (!target) return this.status()
+    this.cache.dismissedVersion = target
+    await this.persistCache()
+    this.deps.log(`用户已忽略版本更新浮卡提醒：v${target}`)
+    this.setState({ dismissedVersion: target })
+    return this.status()
   }
 
   /** 判断当前是否到达下一次后台自动检测或失败重试时间 */

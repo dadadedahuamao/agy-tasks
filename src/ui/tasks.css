@@ -3499,4 +3499,174 @@ html:not(.dark) .ot:not(.dark) :is(.modal.help,.pop:has(.help-menu)) {
 .ot.w-xs .defaults-ctrl {
   max-width: none;
 }
+
+/* 右下角悬浮更新推送卡片（对齐 agy-powertools 视觉与交互） */
+.ot .update-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 90;
+  width: 368px;
+  max-width: calc(100vw - 36px);
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 12px;
+  animation: utSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.dark .ot .update-toast,
+.ot.dark .update-toast {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+@keyframes utSlideIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.ot .ut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+}
+.ot .ut-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ot .ut-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex: none;
+  background: var(--run, #2069dc);
+}
+.ot .ut-dot.neutral { background: var(--ink-2); }
+.ot .ut-dot.success { background: #16a34a; }
+.ot .ut-dot.warning { background: #d97706; }
+.ot .ut-dot.error { background: #dc2626; }
+.dark .ot .ut-dot.success,
+.ot.dark .ut-dot.success { background: #22c55e; }
+.dark .ot .ut-dot.warning,
+.ot.dark .ut-dot.warning { background: #f59e0b; }
+.dark .ot .ut-dot.error,
+.ot.dark .ut-dot.error { background: #ef4444; }
+.ot .ut-dot.pulse { animation: utPulse 1.3s ease-in-out infinite; }
+@keyframes utPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+.ot .ut-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  margin-left: auto;
+}
+.ot .ut-ver-pill {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background: var(--hover);
+  color: var(--ink-2);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.ot .ut-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--ink-2);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.ot .ut-close:hover { color: var(--ink); border-color: var(--line-2); }
+.ot .ut-msg {
+  line-height: 1.5;
+  color: var(--ink-2);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ot .ut-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ot .ut-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hover);
+  overflow: hidden;
+}
+.ot .ut-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--run, #2069dc);
+  transition: width 0.25s ease;
+}
+.ot .ut-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 1px;
+}
+.ot .ut-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.ot .ut-btn.ghost {
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+.ot .ut-btn.ghost:hover { background: var(--hover); color: var(--ink); }
+.ot .ut-btn.secondary {
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--ink);
+}
+.ot .ut-btn.secondary:hover { border-color: var(--line-2); }
+.ot .ut-btn.primary {
+  padding: 5px 11px;
+  border: 1px solid transparent;
+  background: #2069dc;
+  color: #ffffff;
+  font-weight: 500;
+}
+.ot .ut-btn.primary:hover { background: #1758bf; }
+.dark .ot .ut-btn.primary,
+.ot.dark .ut-btn.primary { background: #2563eb; }
+.dark .ot .ut-btn.primary:hover,
+.ot.dark .ut-btn.primary:hover { background: #1d4ed8; }
 @font-face { font-family: "Geist Tasks"; src: url(__GEIST_FONT__) format("woff2"); font-weight: 100 900; font-display: block; }

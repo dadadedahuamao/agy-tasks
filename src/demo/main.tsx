@@ -227,7 +227,26 @@ const calls: Record<string, (v: any) => unknown> = {
           }
         }
       : { phase: 'latest', currentVersion: APP_VERSION, available: false, lastCheckedAt: env.now() },
-  'update.install': () => ({ phase: 'done', currentVersion: APP_VERSION, installedVersion: APP_VERSION, available: false })
+  'update.install': () => ({ phase: 'done', currentVersion: APP_VERSION, installedVersion: APP_VERSION, available: false }),
+  'update.dismiss': (v: { version?: string } | null) => ({
+    phase: scene === '65' ? 'available' : 'idle',
+    currentVersion: APP_VERSION,
+    available: scene === '65',
+    dismissedVersion: v?.version || '1.2.0',
+    ...(scene === '65'
+      ? {
+          latest: {
+            version: '1.2.0',
+            assetName: 'agy-tasks-v1.2.0.zip',
+            downloadUrl: 'https://github.com/dadadedahuamao/agy-tasks/releases',
+            sha256: 'demo',
+            size: 340000,
+            releaseUrl: 'https://github.com/dadadedahuamao/agy-tasks/releases',
+            notes: '示例更新：支持卡片前置操作、批量删除、提示词建单与自动更新。'
+          }
+        }
+      : {})
+  })
 }
 const api: Api = {
   request: async (key, v) => JSON.parse(JSON.stringify((await calls[key]!(v && JSON.parse(JSON.stringify(v)))) ?? null)),

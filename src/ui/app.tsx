@@ -1,4 +1,4 @@
-import { Help } from './help.tsx'
+import { Help, UpdateToast } from './help.tsx'
 import type { PromptInput } from '../shared/prompt.ts'
 import { clearSentPrompt, PromptModal } from './prompt.tsx'
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
@@ -684,6 +684,14 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       (e) => setUpdate((prev) => ({ ...prev, phase: 'error', errorTitle: '更新安装失败', errorMessage: messageOf(e) }))
     )
   }
+  /** 记录忽略指定版本的右下角浮卡提醒 */
+  const dismissUpdateNow = (version: string) => {
+    setUpdate((prev) => ({ ...prev, dismissedVersion: version }))
+    void api.request('update.dismiss', { version }).then(
+      (s: UpdateState | null) => s && setUpdate(s),
+      () => {}
+    )
+  }
   const t = modal && 'id' in modal ? byId(modal.id) : undefined
   const deleteTargets = modal?.type === 'deleteMany' ? modal.ids.flatMap((id) => byId(id) ?? []) : []
   const pt = byId(pop?.id)
@@ -921,6 +929,14 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       <Help openLink={api.openLink} x={x} modal={modal} pop={pop} say={say} theme={api.embedded ? undefined : theme} update={update} onCheckUpdate={checkUpdateNow} onInstallUpdate={installUpdateNow} runningCount={nRun} />
+      <UpdateToast
+        update={update}
+        modalOpen={modal?.type === 'about'}
+        onInstallUpdate={installUpdateNow}
+        onDismissUpdate={dismissUpdateNow}
+        onOpenAbout={() => openModal({ type: 'about' })}
+        runningCount={nRun}
+      />
       {modal?.type === 'prompt' && <PromptModal onClose={x.closeModal} busy={busy} onStart={startPrompt} />}
       {modal?.type === 'defaults' && <DefaultsModal x={x} />}
       {modal?.type === 'policy' && <Policy x={x} />}
