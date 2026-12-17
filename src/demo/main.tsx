@@ -175,8 +175,7 @@ function play(c: Stage) {
     accept: [{ text: '导出行数与筛选结果一致', done: false, images: ['csv-result.png'] }, { text: '中文内容无乱码', done: false }]
   }
   const later = (fn: () => void, ms = 60) => setTimeout(fn, ms)
-  const both = (id: string, modal: Parameters<Stage['setModal']>[0]) => (c.setDrawer(id), c.setModal(modal))
-  const tabOf = (tab: 'desc' | 'files') => (c.setDrawer('t28'), c.setTab(tab))
+  const both = (id: 'archive' | null, modal: Parameters<Stage['setModal']>[0]) => (c.setDrawer(id), c.setModal(modal))
   const choose = (label: string, init: object = draft) => {
     c.setModal({ type: 'new', init })
     later(() => c.root.querySelector<HTMLElement>(`.modal [aria-label=${label}]`)!.click())
@@ -187,7 +186,6 @@ function play(c: Stage) {
     Object.assign(t.run!, r)
     t.run!.feed.unshift(e)
     push(t)
-    c.setDrawer(id)
   }
   const go: Record<string, () => void> = {
     '01': () => c.setView('list'),
@@ -210,10 +208,10 @@ function play(c: Stage) {
     '11': () => c.setModal({ type: 'run', id: 't34' }),
     '12': () => c.setModal({ type: 'run', id: 't31' }),
     '13': () => c.setModal({ type: 'run', id: 't31' }),
-    '14': () => c.setDrawer('t28'),
-    '15': () => c.setDrawer('t28'),
-    '16': () => c.setDrawer('t33'),
-    '17': () => c.setDrawer('t33'),
+    '14': () => {},
+    '15': () => {},
+    '16': () => {},
+    '17': () => {},
     '18': () =>
       mark(
         't33',
@@ -232,9 +230,9 @@ function play(c: Stage) {
         },
         { at: NOW - 6e4, kind: 'ask', text: '等你回答', detail: '过期时间以哪一份为准' }
       ),
-    '19': () => c.setDrawer('t30'),
-    '20': () => c.setDrawer('t32'),
-    '21': () => both('t30', { type: 'reject', id: 't30', text: '请补充回滚方案，并标注影响范围。' }),
+    '19': () => {},
+    '20': () => {},
+    '21': () => c.setModal({ type: 'reject', id: 't30', text: '请补充回滚方案，并标注影响范围。' }),
     '22': () =>
       mark(
         't28',
@@ -242,10 +240,10 @@ function play(c: Stage) {
         { endedAt: NOW - 2e4, ask: '账号的可用额度已经用完，会话仍然保留。额度恢复后可以继续。' },
         { at: NOW - 2e4, kind: 'fail', text: '执行失败', detail: '额度已用完' }
       ),
-    '23': () => c.setDrawer('t27'),
-    '24': () => c.setDrawer('t31'),
-    '25': () => tabOf('desc'),
-    '26': () => tabOf('files'),
+    '23': () => {},
+    '24': () => {},
+    '25': () => {},
+    '26': () => {},
     '27': () => c.setPop({ type: 'menu', id: 't32', anchor: more('t32') }),
     '28': () => {
       c.setF({ status: ['running', 'pending'] })
@@ -257,19 +255,16 @@ function play(c: Stage) {
     '32': () => c.setDrawer('archive'),
     '33': () => c.setModal({ type: 'policy' }),
     '34': () => both('archive', { type: 'restore', id: 't23' }),
-    '35': () => both('t28', { type: 'stop', id: 't28' }),
+    '35': () => c.setModal({ type: 'stop', id: 't28' }),
     '36': () => c.setModal({ type: 'delete', id: 't34' }),
-    '37': () => both('t32', { type: 'tidy', id: 't32' }),
+    '37': () => c.setModal({ type: 'tidy', id: 't32' }),
     '38': () => c.x.accept(view(need('t30'))),
     '40': () => choose('项目', {}),
     '58': () => {
       choose('项目')
       later(() => c.root.querySelector<HTMLElement>('.pfoot')!.click(), 120)
     },
-    '43': () => {
-      tabOf('desc')
-      later(() => c.root.querySelector<HTMLElement>('.drawer .pic button')!.click())
-    },
+    '43': () => {},
     '59': () => c.setPop({ type: 'help', anchor: at('[data-k=help]') }),
     '60': () => c.setModal({ type: 'feedback' }),
     '44': () => c.setModal({ type: 'about' }),

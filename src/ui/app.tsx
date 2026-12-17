@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { Decision, Folder, Meta, Settings, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
 import { code, dayKey, monday, recentProjects } from '../shared/util.ts'
 import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
-import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
+import { Archive } from './drawer.tsx'
 import { type Api, db, env } from './env.ts'
 import { bindImages } from './images.tsx'
 import { Confirm, CONFIRM, type ConfirmType, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
@@ -77,8 +77,7 @@ export type Theme = 'auto' | 'light' | 'dark'
 interface UiState {
   view: View
   f: Filter
-  drawer: string | null
-  tab: Tab
+  drawer: 'archive' | null
   modal: ModalState | null
   theme: Theme
 }
@@ -88,8 +87,7 @@ export interface Stage {
   root: HTMLElement
   setView(v: View): void
   setF(p: Partial<Filter>): void
-  setTab(t: Tab): void
-  setDrawer(id: string | null): void
+  setDrawer(id: 'archive' | null): void
   setModal(m: ModalState | null): void
   setPop(p: PopState | null): void
 }
@@ -150,8 +148,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const [view, setView] = useState<View>('board')
   const [f, setF0] = useState<Filter>(EMPTY)
   const [week, setWeek] = useState(() => monday(dayKey(env.now())))
-  const [drawer, setDrawer] = useState<string | null>(null)
-  const [tab, setTab] = useState<Tab>('activity')
+  const [drawer, setDrawer] = useState<'archive' | null>(null)
   const [modal, setModal] = useState<ModalState | null>(null)
   const [pop, setPop] = useState<PopState | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
@@ -223,8 +220,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     setView(u.view)
     setTheme(u.theme ?? 'auto')
     setF0({ ...EMPTY, ...u.f })
-    setTab(u.tab)
-    if (u.drawer === 'archive' || (u.drawer && exists(u.drawer))) setDrawer(u.drawer)
+    if (u.drawer === 'archive') setDrawer('archive')
     if (u.modal && (!('id' in u.modal) || exists(u.modal.id))) setModal(u.modal)
   }
   useEffect(() => {
@@ -305,8 +301,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     document.addEventListener('visibilitychange', leave)
     return () => document.removeEventListener('visibilitychange', leave)
   }, [])
-  ui.current = { view, f, drawer, tab, modal, theme }
-  useEffect(saveUi, [view, f, drawer, tab, modal, theme, phase])
+  ui.current = { view, f, drawer, modal, theme }
+  useEffect(saveUi, [view, f, drawer, modal, theme, phase])
 
   useEffect(() => {
     if (!toast || env.frozen) return
@@ -346,9 +342,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     filtered: JSON.stringify(f) !== JSON.stringify(EMPTY),
     open: (id) => {
       setPop(null)
-      openModal(null)
-      setTab('activity')
-      setDrawer(id)
+      openModal({ type: 'edit', id })
     },
     close: () => setDrawer(null),
     modal: (m) => {
@@ -439,14 +433,12 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         say(`已从看板移除「${name}」`)
       }),
     sure: (type, t) => {
-      if (type === 'move')
-        return void change('task.archive', t, '已移入归档').then(() => setDrawer((d) => (d === t.id ? null : d)))
+      if (type === 'move') return void change('task.archive', t, '已移入归档')
       if (type === 'restore') return void change('task.restore', t, '已恢复到看板')
       void act(async () => {
         if (type === 'stop' || type === 'tidy') put(await api.request('task.' + type, { id: t.id }))
         else {
           await api.request('task.delete', { id: t.id })
-          setDrawer((d) => (d === t.id ? null : d))
           setTasks((l) => l.filter((o) => o.id !== t.id))
         }
         openModal(null)
@@ -504,7 +496,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     return () => removeEventListener('keydown', key)
   }, [locked])
   useEffect(() => {
-    if (phase === 'ready' && stage) stage({ x, root: root.current!, setView, setF, setTab, setDrawer, setModal, setPop })
+    if (phase === 'ready' && stage) stage({ x, root: root.current!, setView, setF, setDrawer, setModal, setPop })
   }, [phase])
 
   /* ---------- 渲染 ---------- */
@@ -515,8 +507,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const waits = live.filter((t) => t.status === 'pending')
   const t = modal && 'id' in modal ? byId(modal.id) : undefined
   const pt = byId(pop?.id)
-  const dt = byId(drawer)
-  const detail = useDetail(api, dt ?? null)
   const extra = f.status.length + f.priority.length + (f.updated ? 1 : 0)
   const pName = f.project.length ? (db.projects.find((p) => p.id === f.project[0])?.name ?? '项目已移除') : '全部项目'
   const inbox = view === 'inbox'
@@ -583,7 +573,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     if (live.length)
       return (
         <>
-          {view === 'board' && <Board list={list} f={f} sel={drawer} x={x} dragging={dragging} />}
+          {view === 'board' && <Board list={list} f={f} x={x} dragging={dragging} />}
           {view === 'list' && <List list={list} f={f} x={x} />}
           {view === 'timeline' && <Timeline list={list} week={week} setWeek={setWeek} x={x} />}
           {inbox && <Inbox list={live.filter((t) => matches(t, { ...f, status: [] }))} x={x} />}
@@ -652,7 +642,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         {body()}
       </main>
       {drawer === 'archive' && <Archive list={tasks.filter((o) => o.archivedAt)} x={x} />}
-      {dt && <Drawer key={dt.id} t={dt} d={detail?.id === dt.id ? detail : null} tab={tab} setTab={setTab} x={x} />}
       {modal?.type === 'new' && <TaskForm key="new" api={api} init={modal.init} schedule={modal.schedule} browse={modal.browse} x={x} />}
       {t && modal?.type === 'edit' && <TaskForm key={t.id} api={api} t={t} init={modal.init} x={x} />}
       {t && modal?.type === 'run' && <RunModal t={t} all={live} x={x} />}
