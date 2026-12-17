@@ -179,6 +179,28 @@ async function setConversationArchived(id, archived) {
   }
   return true;
 }
+async function deleteConversation(id) {
+  const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+  if (!addr || !csrf) return false;
+  const res = await fetch(`http://${addr}/product.v1.ConversationService/DeleteConversation`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Connect-Protocol-Version": "1",
+      "x-antigravity-csrf-token": csrf
+    },
+    body: JSON.stringify({ conversationId: id }),
+    signal: AbortSignal.timeout(1e4)
+  });
+  if (res.status === 404) return true;
+  if (!res.ok) {
+    const body = (await res.text().catch(() => "")).trim().slice(0, 200);
+    if (/not[_\s-]*found/i.test(body)) return true;
+    throw new Error(`HTTP ${res.status}${body ? `：${body}` : ""}`);
+  }
+  return true;
+}
 var geminiDir = () => process.env.AGY_TASKS_GEMINI || path2.join(os2.homedir(), ".gemini");
 var file = (id) => path2.join(geminiDir(), "antigravity-cli", "conversations", id + ".db");
 var run = (cmd, args2, env = cleanEnv()) => new Promise((ok, no) => execFile(cmd, args2, { windowsHide: true, timeout: 2e4, env, maxBuffer: 4 << 20 }, (e, out, err) => e ? no(new Error(err.trim() || e.message)) : ok(out)));
@@ -222,7 +244,8 @@ end tell`]);
     throw new Error(`没有找到终端程序。可以自己运行：agy --conversation ${id}`);
   },
   archive: (id) => setConversationArchived(id, true),
-  unarchive: (id) => setConversationArchived(id, false)
+  unarchive: (id) => setConversationArchived(id, false),
+  delete: (id) => deleteConversation(id)
 };
 
 // src/service/folders.ts
@@ -1684,16 +1707,140 @@ var Service = class {
       this.log(`随任务 ${code(t)} 同步${archived ? "归档" : "取消归档"}会话失败：${textOf(e)}`);
     }
   }
-  delete(id) {
-    return this.exclusive(id, async () => {
-      const t = this.need(id);
-      const live = this.lives.get(id);
-      if (live) await this.halt(t, live);
-      this.store.remove(id);
-      void this.cleanImages(this.imagesOf(t));
-      this.d.post("removed", { id });
-      return null;
-    });
+  /** 删除单个非进行中任务，并同步清理其独占关联会话 */
+  async delete(id) {
+    this.writable();
+    const targetId = String(id ?? "").trim();
+    const t = this.need(targetId);
+    if (t.status === "running" || this.lives.has(targetId)) throw new UserError("进行中的任务无法删除，请先停止", "conflict");
+    if (this.busy.has(targetId)) throw new UserError("上一步操作还没有完成，请稍候", "conflict");
+    return this.removeTasks([targetId], true);
+  }
+  /** 批量删除任务并同步清理独占关联会话，自动跳过进行中任务 */
+  async deleteMany(ids) {
+    this.writable();
+    const uniqueIds = [...new Set((Array.isArray(ids) ? ids : []).map((x) => String(x ?? "").trim()).filter(Boolean))];
+    if (!uniqueIds.length) throw new UserError("请选择要删除的任务", "invalid_params");
+    return this.removeTasks(uniqueIds, false);
+  }
+  /** 统一执行任务删除、引用校验与独占会话清理，不触碰项目代码与工作树 */
+  async removeTasks(ids, single) {
+    const targets = [];
+    const skipped = [];
+    const lockedIds = [];
+    try {
+      for (const id of ids) {
+        const t = this.store.tasks.get(id);
+        if (!t) {
+          if (single) throw new UserError("任务已经不存在", "invalid_params");
+          this.log(`批量删除跳过不存在的任务：${id}`);
+          continue;
+        }
+        if (t.status === "running" || this.lives.has(id)) {
+          if (single) throw new UserError("进行中的任务无法删除，请先停止", "conflict");
+          skipped.push({ id: t.id, code: code(t), title: t.title, reason: "进行中的任务无法删除，请先停止" });
+          this.log(`批量删除跳过进行中任务：${code(t)}（${t.title}）`);
+          continue;
+        }
+        if (this.busy.has(id)) {
+          if (single) throw new UserError("上一步操作还没有完成，请稍候", "conflict");
+          skipped.push({ id: t.id, code: code(t), title: t.title, reason: "上一步操作还没有完成，请稍候" });
+          this.log(`批量删除跳过操作中的任务：${code(t)}（${t.title}）`);
+          continue;
+        }
+        this.busy.add(id);
+        lockedIds.push(id);
+        targets.push(t);
+      }
+      if (!targets.length) {
+        if (skipped.length) {
+          const hasRunning = skipped.some((s2) => s2.reason === "进行中的任务无法删除，请先停止");
+          throw new UserError(hasRunning ? "进行中的任务无法删除，请先停止" : skipped[0].reason, "conflict");
+        }
+        this.log("本次删除无有效目标任务，直接返回空结果");
+        return { deletedIds: [], skipped: [], deletedSessions: 0, retainedSessions: 0, sessionFailures: [] };
+      }
+      const deletingIds = new Set(targets.map((t) => t.id));
+      const remainingThreads = /* @__PURE__ */ new Set();
+      for (const task of this.store.tasks.values()) {
+        if (!deletingIds.has(task.id) && task.run?.thread) remainingThreads.add(task.run.thread);
+      }
+      const retainedThreads = /* @__PURE__ */ new Set();
+      const ownedThreads = /* @__PURE__ */ new Map();
+      for (const t of targets) {
+        const thread = t.run?.thread;
+        if (!thread) continue;
+        if (remainingThreads.has(thread)) {
+          if (!retainedThreads.has(thread)) {
+            retainedThreads.add(thread);
+            this.log(`保留共享会话 ${thread}（任务 ${code(t)} 删除后仍被其他任务关联）`);
+          }
+        } else if (!ownedThreads.has(thread)) {
+          ownedThreads.set(thread, code(t));
+          this.log(`待清理独占会话 ${thread}（关联任务 ${code(t)}）`);
+        }
+      }
+      for (const [token2, item] of this.undos) {
+        if (deletingIds.has(item.before.id)) this.undos.delete(token2);
+      }
+      const deletedIds = [];
+      const removedImages = [];
+      for (const t of targets) {
+        const postTimer = this.posting.get(t.id);
+        if (postTimer) {
+          clearTimeout(postTimer);
+          this.posting.delete(t.id);
+        }
+        const fileTimer = this.filing.get(t.id);
+        if (fileTimer) {
+          clearTimeout(fileTimer);
+          this.filing.delete(t.id);
+        }
+        this.store.remove(t.id);
+        deletedIds.push(t.id);
+        removedImages.push(...this.imagesOf(t));
+        this.d.post("removed", { id: t.id });
+        this.log(`已删除任务：${code(t)}（${t.title}）`);
+      }
+      if (removedImages.length) void this.cleanImages([...new Set(removedImages)]);
+      let deletedSessions = 0;
+      const sessionFailures = [];
+      const missingServiceMsg = "未连接到 Antigravity 会话服务，关联会话未自动删除";
+      for (const [sessionId, taskCode] of ownedThreads) {
+        if (!this.talks.delete) {
+          this.log(`未配置会话删除能力，跳过清理任务 ${taskCode} 的关联会话：${sessionId}`);
+          sessionFailures.push({ sessionId, taskCode, message: missingServiceMsg });
+          continue;
+        }
+        try {
+          const ok = await this.talks.delete(sessionId);
+          if (ok) {
+            deletedSessions++;
+            this.log(`已同步删除任务 ${taskCode} 的关联会话：${sessionId}`);
+          } else {
+            this.log(`未检测到 Antigravity 会话服务凭据，未能删除任务 ${taskCode} 的关联会话：${sessionId}`);
+            sessionFailures.push({ sessionId, taskCode, message: missingServiceMsg });
+          }
+        } catch (e) {
+          const message = textOf(e);
+          this.log(`删除任务 ${taskCode} 的关联会话 ${sessionId} 失败：${message}`);
+          sessionFailures.push({ sessionId, taskCode, message });
+        }
+      }
+      const result = {
+        deletedIds,
+        skipped,
+        deletedSessions,
+        retainedSessions: retainedThreads.size,
+        sessionFailures
+      };
+      this.log(
+        `任务删除完成：删除 ${deletedIds.length} 个任务，跳过 ${skipped.length} 个，清理会话 ${deletedSessions} 个，保留共享会话 ${retainedThreads.size} 个，会话清理失败 ${sessionFailures.length} 个`
+      );
+      return result;
+    } finally {
+      for (const id of lockedIds) this.busy.delete(id);
+    }
   }
   imagesOf(t) {
     return [...t.images ?? [], ...(t.accept ?? []).flatMap((a) => a?.images ?? [])];
@@ -1809,6 +1956,7 @@ function makeApi(s2, feed2, saveUi = () => {
     "task.archive": (p) => s2.archive(p.id),
     "task.restore": (p) => s2.restore(p.id),
     "task.delete": (p) => s2.delete(p.id),
+    "task.deleteMany": (p) => s2.deleteMany(Array.isArray(p.ids) ? p.ids : []),
     "task.undo": (p) => s2.undo(p.token),
     "image.put": (p) => s2.images.put(p),
     "image.thumb": (p) => s2.images.thumb(p.id),
@@ -1837,7 +1985,8 @@ function modelFor(s2, last) {
 }
 async function create(s2, p) {
   await s2.refresh();
-  const want = String(p.project ?? "").trim();
+  const rawWant = String(p.project ?? "").trim();
+  const want = rawWant === "当前会话项目" || rawWant.toLowerCase() === "current" ? "" : rawWant;
   const flat = (x) => x.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
   const last = (await s2.snapshot()).prefer;
   const byPath = s2.workspaces.filter((w2) => want && (flat(want) + "/").startsWith(flat(w2.path) + "/")).sort((a, b) => b.path.length - a.path.length)[0];
@@ -1848,7 +1997,7 @@ async function create(s2, p) {
     const { id } = await s2.addProject(want);
     return create(s2, { ...p, project: id });
   }
-  const w = byPath ?? (pick && s2.workspaces.find((x) => x.projectId === pick.id)) ?? (want ? void 0 : s2.workspaces.find((x) => x.id === last.workspaceId));
+  const w = byPath ?? (pick && s2.workspaces.find((x) => x.projectId === pick.id)) ?? (want ? void 0 : s2.workspaces.find((x) => x.id === last.workspaceId) ?? s2.workspaces[0]);
   if (!w) throw new UserError(`请指定项目。可选：${(named.length ? named : s2.projects).slice(0, 30).map((x) => x.name).join("、") || "还没有项目，请先在看板里添加"}`, "invalid_params");
   const r = await s2.save({
     title: p.title,
@@ -1864,7 +2013,9 @@ async function create(s2, p) {
     due: p.due,
     run: !!p.run
   });
-  return { ...line(s2.store.tasks.get(r.task.id)), error: r.error };
+  const created = s2.store.tasks.get(r.task.id);
+  console.info(`agy-tasks tool.create 已建单：${code(created)} ${created.title}（${created.projectName}，run=${!!p.run}）`);
+  return { ...line(created), error: r.error };
 }
 function list(s2, p) {
   const all = [...s2.store.tasks.values()].filter((t) => !t.archivedAt && (!p.status || t.status === p.status)).sort((a, b) => b.updatedAt - a.updatedAt);

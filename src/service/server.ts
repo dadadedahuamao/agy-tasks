@@ -32,14 +32,14 @@ const tools = [
   },
   {
     name: 'create_task', title: '新建任务',
-    description: '在任务看板里新建一项任务。只有用户明确要求时才使用；只有用户要求立即执行时才把 run 设为 true。',
+    description: '在任务看板里新建一项任务。支持按条目批量逐项建单；建单时不查库、不搜代码、不预设结论，标题写对象和目标，描述用一句话写清交付物和必要约束；只有用户明确要求立即执行时才把 run 设为 true',
     inputSchema: {
       type: 'object', required: ['title'],
       properties: {
-        title: { type: 'string', description: '任务名称，一句话说明要做什么' },
-        description: { type: 'string', description: '背景和具体要求' },
+        title: { type: 'string', description: '简短任务标题，写明对象和要做的事，不预设结论' },
+        description: { type: 'string', description: '一句话写清范围、交付物和必要约束，不提前写分析或方案' },
         project: { type: 'string', description: '项目名称或目录。用户没有说明时传当前工作目录的完整路径' },
-        acceptance: { type: 'array', items: { type: 'string' }, description: '验收标准，每条一句' },
+        acceptance: { type: 'array', items: { type: 'string' }, description: '用户明确给出的验收标准，未提及则不填' },
         priority: { type: 'string', enum: ['urgent', 'high', 'normal', 'low'] },
         start: { type: 'string', description: '开始日期，格式 2026-01-31' },
         due: { type: 'string', description: '截止日期，格式 2026-01-31' },

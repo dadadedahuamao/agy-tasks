@@ -39,12 +39,12 @@ const page = async (entry, css) => {
 
 if (process.argv.includes('--prototype')) {
   await mkdir(at('docs/prototype'), { recursive: true })
-  await writeFile(at('docs/prototype/Agy-Tasks.html'), await page('src/demo/main.tsx', ['src/ui/tasks.css', 'src/demo/shell.css']))
+  await writeFile(at('docs/prototype/Agy-Tasks.html'), await page('src/demo/main.tsx', ['src/ui/tasks.css', 'src/ui/prompt.css', 'src/demo/shell.css']))
 } else {
   const out = at('plugins/agy-tasks/dist')
   await rm(out, { recursive: true, force: true })
   await mkdir(out, { recursive: true })
-  await writeFile(path.join(out, 'board.html'), await page('src/ui/main.tsx', ['src/ui/tasks.css', 'src/ui/page.css']))
+  await writeFile(path.join(out, 'board.html'), await page('src/ui/main.tsx', ['src/ui/tasks.css', 'src/ui/prompt.css', 'src/ui/page.css']))
   await build({
     entryPoints: [at('src/service/server.ts'), at('src/service/daemon.ts')], outdir: out, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm',
     target: 'node20', charset: 'utf8', define, legalComments: 'none', logLevel: 'warning'
