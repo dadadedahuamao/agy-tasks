@@ -767,21 +767,53 @@
 .ot .pc-action:hover {
   background: var(--pc-bg);
 }
-.ot .pc-copy {
-  color: #ffffff;
-  background: linear-gradient(#6f64f5, #584de0);
-  border-color: #574cda;
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.16), 0 2px 4px rgba(72, 66, 208, 0.16);
+/* 限定在建单弹窗内，避免通用按钮的继承色覆盖文字与图标 */
+.ot .pc-actions .pc-action {
+  color: #454555;
+}
+.dark .ot .pc-actions .pc-action {
+  color: var(--pc-ink);
+}
+.ot .pc-composer .pc-copy {
+  --copy-hover: #dedefc;
+  --copy-pressed: #d6d5f9;
+  color: #4f49af;
+  background: #e9e9ff;
+  border-color: #d8d8fa;
   padding-inline: 18px;
   font-weight: 600;
   min-width: 128px;
+  transition: background-color 150ms, color 150ms, border-color 150ms;
 }
-.ot .pc-copy:hover {
-  background: linear-gradient(#786ef7, #6156e4);
+.dark .ot .pc-composer .pc-copy {
+  --copy-hover: #46416e;
+  --copy-pressed: #504a7b;
+  color: #dedbff;
+  background: #38345c;
+  border-color: #544f82;
 }
-.ot .pc-copy.is-ok {
-  background: #138359;
-  border-color: #15865f;
+.ot .pc-copy svg {
+  stroke-width: 1.9;
+}
+.ot .pc-composer .pc-copy:hover {
+  background: var(--copy-hover);
+}
+.ot .pc-composer .pc-copy:active {
+  background: var(--copy-pressed);
+}
+.ot .pc-copy:focus-visible {
+  outline: 2px solid var(--pc-focus);
+  outline-offset: 3px;
+}
+.ot .pc-composer .pc-copy.is-ok {
+  color: #166b55;
+  background: #e4f5ef;
+  border-color: #c9ebdd;
+}
+.dark .ot .pc-composer .pc-copy.is-ok {
+  color: var(--pc-ok);
+  background: var(--pc-ok-bg);
+  border-color: #306659;
 }
 .ot .pc-demo-proj {
   display: inline-flex;
