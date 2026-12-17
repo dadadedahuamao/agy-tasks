@@ -1,10 +1,10 @@
-// 富文本片段、结构化问答卡片与任务归档抽屉
-import { useRef, useState } from 'preact/hooks'
-import type { Request, TaskView } from '../shared/types.ts'
+// 富文本片段、对话展示、结构化问答卡片与任务归档抽屉
+import { useEffect, useRef, useState } from 'preact/hooks'
+import type { Msg, Request, TaskDetail, TaskView } from '../shared/types.ts'
 import { code, dayKey, md } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
-import { Icon, useSurface } from './base.tsx'
-import { db, projectName } from './env.ts'
+import { FEED_ICON, Icon, useSurface } from './base.tsx'
+import { type Api, db, env, projectName } from './env.ts'
 import { has } from './views.tsx'
 
 /** 渲染行内常用 Markdown：代码、加粗与链接文本 */
@@ -37,6 +37,85 @@ export const Rich = ({ text }: { text: string }) => (
     })}
   </>
 )
+
+/** 渲染会话消息列表，用户未上翻时自动滚动到最新内容 */
+export function Talk({ items, live, loading = false, error = '' }: { items: Msg[]; live: boolean; loading?: boolean; error?: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // 用户没有往上翻时，跟随最新内容
+  const stick = useRef(true)
+  useEffect(() => {
+    if (!env.frozen && stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [items, live, loading])
+  return (
+    <div
+      class="talk rich"
+      tabIndex={0}
+      aria-label="会话内容"
+      ref={ref}
+      onScroll={(e) => {
+        const el = e.currentTarget
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+      }}
+    >
+      {error ? (
+        <div class="bad">{error}</div>
+      ) : loading && !items.length ? (
+        <div class="tool">
+          <span class="pulse" />
+          正在读取会话内容
+        </div>
+      ) : !items.length && !live ? (
+        <div class="talk-empty">还没有可展示的会话记录</div>
+      ) : (
+        items.map((m, i) =>
+          m.role === 'tool' ? (
+            <div class="tool" key={i}>
+              <Icon n={FEED_ICON[m.kind ?? 'other']} />
+              {m.text}
+            </div>
+          ) : (
+            <div class={m.role === 'user' ? 'me' : m.role === 'error' ? 'bad' : ''} key={i}>
+              <Rich text={m.text} />
+            </div>
+          )
+        )
+      )}
+      {live && (
+        <div class="tool">
+          <span class="pulse" />
+          正在处理
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 任务详情加载状态 */
+export interface DetailState {
+  detail: TaskDetail | null
+  loading: boolean
+  error: string
+}
+
+/** 读取指定任务的完整会话详情，并在任务状态更新时自动同步 */
+export function useDetail(api: Api, t: TaskView | null): DetailState {
+  const [state, setState] = useState<{ id: string; detail: TaskDetail | null; loading: boolean; error: string }>({ id: '', detail: null, loading: false, error: '' })
+  useEffect(() => {
+    if (!t?.run) return
+    let active = true
+    setState((prev) => (prev.id === t.id ? { ...prev, loading: !prev.detail, error: '' } : { id: t.id, detail: null, loading: true, error: '' }))
+    api.request('detail', { id: t.id }).then(
+      (v) => active && setState({ id: t.id, detail: v, loading: false, error: '' }),
+      (e) => active && setState((prev) => ({ id: t.id, detail: prev.id === t.id ? prev.detail : null, loading: false, error: e?.message || '读取会话内容失败' }))
+    )
+    return () => {
+      active = false
+    }
+  }, [api, t])
+  if (!t?.run) return { detail: null, loading: false, error: '' }
+  if (state.id !== t.id) return { detail: null, loading: true, error: '' }
+  return { detail: state.detail, loading: state.loading, error: state.error }
+}
 
 const ASKS: Record<Request['kind'], string> = { command: '想运行这条命令', file: '想修改文件', access: '想要更多权限', question: '有问题要问你', other: '在等你确认' }
 
@@ -174,7 +253,7 @@ export function Archive({ list, x }: { list: TaskView[]; x: Actions }) {
                 .filter((t) => dayKey(doneAt(t)) === g)
                 .map((t) => (
                   <div class="arow" key={t.id}>
-                    <button class="grow" onClick={() => (t.run?.thread ? x.thread(t) : x.modal({ type: 'edit', id: t.id }))}>
+                    <button class="grow" onClick={() => (t.run?.thread ? x.modal({ type: 'chat', id: t.id }) : x.modal({ type: 'edit', id: t.id }))}>
                       <b class="trunc">{t.title}</b>
                       <span class="dim num">
                         {code(t)}，{projectName(t)}

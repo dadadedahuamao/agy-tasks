@@ -2276,6 +2276,16 @@
 .ot .talk .bad {
   color: var(--danger);
 }
+.ot .talk-empty {
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: center;
+  padding: 28px 12px;
+}
+.ot .chat .chat-outside {
+  width: 100%;
+  border-radius: var(--r-m);
+}
 .ot .rich code {
   font: 12px/1.5 var(--mono);
   padding: 1px 5px;

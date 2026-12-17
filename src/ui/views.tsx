@@ -69,12 +69,11 @@ function CardActions({ t, x, compact = false }: { t: TaskView; x: Actions; compa
   const r = t.run
   const req = r?.request
   const clsOf = (kind = '') => (compact ? `btn sm ${kind}`.trim() : `cbtn ${kind}`.trim())
-  /** 生成直接打开 agy 独立会话窗口的按钮 */
+  /** 生成打开内嵌会话弹窗的按钮，便于在看板内查看完整对话与继续回复 */
   const openBtn = (kind: string, text = '打开会话') => (
-    <button type="button" class={clsOf(kind)} disabled={busy || !r?.thread} title="在独立新窗口中打开会话" onClick={stop(() => x.thread(t))}>
+    <button type="button" class={clsOf(kind)} disabled={busy || !r} title="查看并继续会话" onClick={stop(() => x.modal({ type: 'chat', id: t.id }))}>
       <Icon n="message-square" s />
       <span>{text}</span>
-      <Icon n="arrow-up-right" s />
     </button>
   )
   /** 生成常规动作按钮 */
@@ -173,14 +172,14 @@ const Quick = ({ t, x, big }: { t: TaskView; x: Actions; big?: boolean }) => {
   const r = t.run?.request
   if (r)
     return r.kind === 'question' ? (
-      t.run?.thread ? b('打开会话', () => x.thread(t), 'primary') : null
+      t.run?.thread ? b('打开会话', () => x.modal({ type: 'chat', id: t.id }), 'primary') : null
     ) : (
       <>
         {b('允许', () => x.decide(t, r.id, 'allow'), 'primary')}
         {b('拒绝', () => x.decide(t, r.id, 'deny'))}
       </>
     )
-  const openBtn = t.run?.thread && b('打开会话', () => x.thread(t))
+  const openBtn = t.run?.thread && b('打开会话', () => x.modal({ type: 'chat', id: t.id }))
   const back = (text: string) => b(text, () => x.modal({ type: 'reject', id: t.id }))
   if (t.run?.thread && t.reason === 'review') return <>{openBtn}{back('退回')}{b('验收通过', () => x.accept(t), 'primary')}</>
   if (t.run?.thread && t.reason === 'question') return <>{openBtn}{back('提意见')}{b('确认方案', () => x.confirm(t), 'primary')}</>
@@ -381,9 +380,9 @@ export function Inbox({ list, x }: { list: TaskView[]; x: Actions }) {
               <span class="num">{since(t.updatedAt)}</span>
               <span class="grow" />
               {t.run?.thread && (
-                <button class="btn ghost sm" disabled={x.busy} onClick={() => x.thread(t)}>
+                <button class="btn ghost sm" disabled={x.busy} title="查看并继续会话" onClick={() => x.modal({ type: 'chat', id: t.id })}>
+                  <Icon n="message-square" s />
                   打开会话
-                  <Icon n="arrow-up-right" s />
                 </button>
               )}
               <button class="ib sm" aria-label="更多操作" aria-haspopup="menu" onClick={(e) => x.menu(t.id, rectOf(e))}>
@@ -569,7 +568,7 @@ export function Timeline({ list, week, setWeek, x }: { list: TaskView[]; week: s
           const i = a < from ? 0 : days.indexOf(a)
           const j = b > to ? 6 : days.indexOf(b)
           const text = t.status === 'pending' ? REASON[t.reason ?? 'review'] : t.status === 'running' ? t.run?.now : STATUS[t.status]
-          const openDirect = () => (t.run?.thread ? x.thread(t) : x.modal({ type: 'edit', id: t.id }))
+          const openDirect = () => (t.run?.thread ? x.modal({ type: 'chat', id: t.id }) : x.modal({ type: 'edit', id: t.id }))
           return (
             <div class="row" key={t.id} onClick={openDirect}>
               <div class="nm">

@@ -9,10 +9,10 @@ import { code, dayKey, monday, recentProjects } from '../shared/util.ts'
 
 declare const APP_VERSION: string
 import { type Anchor, Icon, rectOf, surfaceOpen, TriCheck } from './base.tsx'
-import { Answer, Archive } from './drawer.tsx'
+import { Answer, Archive, useDetail } from './drawer.tsx'
 import { type Api, db, defaultsSummary, env } from './env.ts'
 import { bindImages, upload } from './images.tsx'
-import { Confirm, CONFIRM, type ConfirmType, DefaultsModal, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
+import { ChatModal, Confirm, CONFIRM, type ConfirmType, DefaultsModal, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { FolderPicker } from './folders.tsx'
 import { FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
 import { type BatchSelect, Board, EMPTY, type Filter, Inbox, List, matches, Timeline } from './views.tsx'
@@ -21,7 +21,7 @@ export type ModalState =
   | { type: 'new'; init?: Partial<Draft>; schedule?: boolean; browse?: boolean }
   | { type: 'edit'; id: string; init?: Partial<Draft> }
   | { type: 'reject'; id: string; text?: string }
-  | { type: 'run' | ConfirmType; id: string }
+  | { type: 'run' | 'chat' | ConfirmType; id: string }
   | { type: 'deleteMany'; ids: string[] }
   | { type: 'policy' | 'about' | 'feedback' | 'folder' | 'prompt' | 'defaults' }
 export interface PopState {
@@ -60,11 +60,13 @@ export interface Actions {
   confirm(t: TaskView): void
   resume(t: TaskView): void
   reply(t: TaskView, text: string, msg?: string): void
+  /** 在内嵌会话弹窗中发送消息，返回是否发送成功 */
+  send(t: TaskView, text: string): Promise<boolean>
   /** 处理 agy 的授权请求 */
   decide(t: TaskView, request: string, decision: Decision): void
   /** 回答 agy 的提问 */
   answer(t: TaskView, request: string, answers: Record<string, string>): void
-  /** 在终端里打开 agy 的这次会话 */
+  /** 在终端窗口里打开 agy 的这次会话 */
   thread(t: TaskView): void
   /** 用默认程序打开任务改动过的文件 */
   file(t: TaskView, path: string): void
@@ -453,6 +455,14 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         openModal(null)
         say(msg)
       }),
+    send: async (t, text) => {
+      let ok = false
+      await act(async () => {
+        put(await api.request('task.reply', { id: t.id, text }))
+        ok = true
+      })
+      return ok
+    },
     decide: (t, request, decision) => void act(async () => applyReply(await api.request('task.decide', { id: t.id, request, decision }))),
     answer: (t, request, answers) => void act(async () => applyReply(await api.request('task.answer', { id: t.id, request, answers }))),
     thread: (t) => {
@@ -658,6 +668,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const t = modal && 'id' in modal ? byId(modal.id) : undefined
   const deleteTargets = modal?.type === 'deleteMany' ? modal.ids.flatMap((id) => byId(id) ?? []) : []
   const pt = byId(pop?.id)
+  const chatDetail = useDetail(api, t && modal?.type === 'chat' ? t : null)
   const extra = f.status.length + f.priority.length + (f.updated ? 1 : 0)
   const pName = f.project.length ? (db.projects.find((p) => p.id === f.project[0])?.name ?? '项目已移除') : '全部项目'
   const inbox = view === 'inbox'
@@ -884,6 +895,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {modal?.type === 'new' && <TaskForm key="new" api={api} init={modal.init} schedule={modal.schedule} browse={modal.browse} x={x} />}
       {t && modal?.type === 'edit' && <TaskForm key={t.id} api={api} t={t} init={modal.init} x={x} />}
       {t && modal?.type === 'run' && <RunModal t={t} all={live} x={x} />}
+      {t && modal?.type === 'chat' && <ChatModal t={t} state={chatDetail} x={x} />}
       {t && modal?.type === 'delete' && <DeleteConfirm targets={[t]} all={tasks} x={x} />}
       {modal?.type === 'deleteMany' && deleteTargets.length > 0 && <DeleteConfirm targets={deleteTargets} all={tasks} x={x} />}
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}

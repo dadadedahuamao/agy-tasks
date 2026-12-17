@@ -1,10 +1,11 @@
 // 任务表单与对话框
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { Access, Check as Criterion, Folder, Priority, TaskDefaults, TaskInput, TaskView } from '../shared/types.ts'
+import type { Access, Check as Criterion, Folder, Msg, Priority, TaskDefaults, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { type Anchor, Icon, Modal, ModelMark, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, Status, STATUS, type Option } from './base.tsx'
+import { Answer, type DetailState, Talk } from './drawer.tsx'
 import { FolderPicker } from './folders.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
 import { ACCESS, accessIds, type Api, db, defaultAccess, defaultModel, defaultPriority, defaultProject, defaultWorks, effortName, env, initialTaskDefaults, modelLabel, modelOf, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
@@ -613,6 +614,64 @@ export function Confirm({ type, t, x }: { type: ConfirmType; t: TaskView; x: Act
         {type === 'delete' && (t.status === 'running' || t.run?.request) && !t.run?.outside ? '正在进行的执行会先停下。' : ''}
         {bodyText}
       </p>
+    </Modal>
+  )
+}
+/** 内嵌会话弹窗：直接在看板内阅读完整对话、处理授权/提问并继续回复，同时保留在终端打开入口 */
+export function ChatModal({ t, state, x }: { t: TaskView; state: DetailState; x: Actions }) {
+  const [v, set] = useState('')
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const live = t.status === 'running'
+  const request = t.run?.request
+  const d = state.detail
+  const items: Msg[] = d?.messages?.length ? d.messages : !live && (d?.result || t.run?.ask) ? [{ role: 'agent', text: (d?.result || t.run?.ask)! }] : []
+  /** 发送输入内容并保持会话弹窗开启，便于持续查看回复 */
+  const send = async () => {
+    const text = v.trim()
+    if (!text || x.busy || !(await x.send(t, text))) return
+    set('')
+    if (ref.current) ref.current.style.height = 'auto'
+  }
+  const foot = t.archivedAt ? undefined : request ? (
+    <Answer key={request.id} t={t} r={request} x={x} />
+  ) : t.run?.outside ? (
+    <div class="warn strip chat-outside" role="status">
+      <Icon n="square-terminal" s />
+      <span class="grow">该会话正在终端窗口中打开，关闭终端后即可在此继续回复</span>
+    </div>
+  ) : (
+    <div class="composer">
+      <textarea
+        ref={ref}
+        class="bare"
+        rows={1}
+        aria-label="发送给 agy"
+        placeholder={live ? '补充要求，agy 会立即看到' : t.status === 'done' ? '继续对话，任务会回到「进行中」' : '回复 agy，按 Shift + Enter 换行'}
+        value={v}
+        onInput={(e) => {
+          grow(e.currentTarget)
+          set(e.currentTarget.value)
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+          e.preventDefault()
+          void send()
+        }}
+      />
+      <button type="button" class="btn primary" aria-label="发送" title="发送" disabled={x.busy || !v.trim()} onClick={send}>
+        <Icon n="arrow-up" s />
+      </button>
+    </div>
+  )
+  const tools = t.run?.thread && (
+    <button type="button" class="btn ghost sm" disabled={x.busy} title="在独立终端窗口中打开此会话" onClick={() => x.thread(t)}>
+      <Icon n="square-terminal" s />
+      在终端里打开
+    </button>
+  )
+  return (
+    <Modal cls={'chat' + (request ? ' asking' : '')} title={t.title} sub={`${code(t)}，${projectName(t)}`} tools={tools} width={760} onClose={x.closeModal} foot={foot}>
+      <Talk items={items} live={live} loading={state.loading} error={state.error} />
     </Modal>
   )
 }
