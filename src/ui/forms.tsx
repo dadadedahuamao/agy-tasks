@@ -1,13 +1,13 @@
 // 任务表单与对话框
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { Check as Criterion, Folder, TaskInput, TaskView } from '../shared/types.ts'
+import type { Access, Check as Criterion, Folder, Priority, TaskDefaults, TaskInput, TaskView } from '../shared/types.ts'
 import { addDays, code, dayKey, md, monday, pad, range } from '../shared/util.ts'
 import type { Actions } from './app.tsx'
 import { type Anchor, Icon, Modal, ModelMark, Picker, Pop, Portal, Prio, PRIORITIES, ProjectPicker, rectOf, Status, STATUS, type Option } from './base.tsx'
 import { FolderPicker } from './folders.tsx'
 import { PIC_MAX, PicButton, Pics, pasted, upload } from './images.tsx'
-import { ACCESS, accessIds, type Api, db, defaultModel, defaultProject, defaultWorks, effortName, env, modelLabel, modelOf, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
+import { ACCESS, accessIds, type Api, db, defaultAccess, defaultModel, defaultPriority, defaultProject, defaultWorks, effortName, env, initialTaskDefaults, modelLabel, modelOf, placeOf, projectName, wsIn, wsLabel, wsOf } from './env.ts'
 
 /** 表单内容，line 是还没有按回车确认的验收标准 */
 export type Draft = TaskInput & { line?: Criterion }
@@ -70,9 +70,10 @@ const grow = (el: HTMLElement) => {
   el.style.height = 'auto'
   el.style.height = el.scrollHeight + 'px'
 }
+/** 按当前默认设置生成新建任务空白表单数据 */
 export const blank = (): Draft => {
   const projectId = defaultProject()
-  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), ...defaultModel(), access: db.prefer.access ?? 'ask', priority: 'normal', worktree: !!db.prefer.worktree }
+  return { title: '', desc: '', accept: [], projectId, workspaceId: wsIn(projectId), ...defaultModel(), access: defaultAccess(), priority: defaultPriority(), worktree: !!db.prefer.worktree }
 }
 export const inputOf = (t: TaskView): Draft => ({
   id: t.id, title: t.title, desc: t.desc, images: t.images, accept: t.accept, projectId: t.projectId, workspaceId: t.workspaceId, model: t.model, effort: t.effort, access: t.access, priority: t.priority, worktree: t.worktree, start: t.start, due: t.due
@@ -705,6 +706,139 @@ export function Policy({ x }: { x: Actions }) {
         </button>
       </div>
       <p style={{ marginTop: '12px' }}>归档后从看板隐藏，任务详情和会话关联都会保留，随时可以恢复。</p>
+    </Modal>
+  )
+}
+
+/** 新建任务默认设置弹窗，配置 Agy 看板默认模型、推理强度、执行权限与优先级 */
+export function DefaultsModal({ x }: { x: Actions }) {
+  const [v, setV] = useState<{ model?: string; effort?: string; access: Access; priority: Priority }>(() => ({
+    ...defaultModel(),
+    access: defaultAccess(),
+    priority: defaultPriority()
+  }))
+
+  const curModel = modelOf(v.model ?? db.agy.model)
+  const models: Option<string>[] = [
+    {
+      id: '',
+      name: '默认模型',
+      mark: <ModelMark name={defaultWorks() ? (modelOf(db.agy.model)?.name ?? 'gemini') : ''} />,
+      sub: defaultWorks() ? (modelOf(db.agy.model)?.name ?? db.agy.model) : '不可用',
+      disabled: !defaultWorks()
+    },
+    ...db.agy.models.map((m) => ({ id: m.id, name: m.name, mark: <ModelMark name={m.name} /> }))
+  ]
+  if (v.model && !modelOf(v.model)) models.push({ id: v.model, name: v.model, mark: <ModelMark />, sub: '不可用' })
+  const efforts: Option<string>[] = [
+    { id: '', name: '跟随模型默认', sub: curModel && effortName(curModel.effort) },
+    ...(curModel?.efforts ?? ['low', 'medium', 'high']).map((id) => ({ id, name: effortName(id) }))
+  ]
+
+  /** 切换默认模型时校验已选推理强度是否仍受支持 */
+  const pickModel = (id: string) => {
+    const model = id || undefined
+    const target = modelOf(model ?? db.agy.model)
+    const effort = v.effort && (!target?.efforts.length || target.efforts.includes(v.effort)) ? v.effort : undefined
+    setV((o) => ({ ...o, model, effort }))
+  }
+
+  /** 恢复弹窗内表单为插件初始配置，保存前不改写已存设置 */
+  const resetInitial = () => {
+    const init = initialTaskDefaults()
+    const fallbackModel = defaultWorks() ? undefined : db.agy.models[0]?.id
+    setV({ model: fallbackModel, effort: undefined, access: init.access, priority: init.priority })
+  }
+
+  /** 提交当前默认设置并持久化到后台 */
+  const save = () => {
+    const payload: TaskDefaults = {
+      ...(v.model ? { model: v.model } : {}),
+      ...(v.effort ? { effort: v.effort } : {}),
+      access: v.access,
+      priority: v.priority
+    }
+    x.saveDefaults(payload)
+  }
+
+  const danger = v.access === 'full'
+  const noteText = danger
+    ? '完全放行时，agy 运行任何命令、改动任何文件都不会询问。只在你信任任务内容时使用。'
+    : ACCESS[v.access].note
+
+  const foot = (
+    <>
+      <button type="button" class="btn ghost sm defaults-reset" disabled={x.busy} onClick={resetInitial}>
+        <Icon n="rotate-ccw" s />
+        <span>恢复初始值</span>
+      </button>
+      <span class="grow" />
+      <button type="button" class="btn" onClick={x.closeModal}>
+        取消
+      </button>
+      <button type="button" class="btn primary" disabled={x.busy} onClick={save}>
+        保存设置
+      </button>
+    </>
+  )
+
+  return (
+    <Modal title="新建任务默认设置" width={484} onClose={x.closeModal} foot={foot}>
+      <p class="defaults-lead">适用于 Agy 看板以后新建的任务，已有任务保持不变。</p>
+      <div class="defaults-list">
+        <div class="defaults-row">
+          <span class="defaults-lb">
+            <Icon n="blocks" s />
+            <span>模型</span>
+          </span>
+          <div class="defaults-ctrl">
+            <Picker label="默认模型" width={268} value={v.model ?? ''} onChange={pickModel} options={models} />
+          </div>
+        </div>
+        <div class="defaults-row">
+          <span class="defaults-lb">
+            <Icon n="activity" s />
+            <span>推理强度</span>
+          </span>
+          <div class="defaults-ctrl">
+            <Picker label="默认推理强度" width={268} value={v.effort ?? ''} onChange={(id) => setV((o) => ({ ...o, effort: id || undefined }))} options={efforts} />
+          </div>
+        </div>
+        <div class="defaults-row">
+          <span class="defaults-lb">
+            <Icon n="hand" s />
+            <span>权限</span>
+          </span>
+          <div class="defaults-ctrl">
+            <Picker
+              label="默认权限"
+              width={320}
+              value={v.access}
+              onChange={(access) => setV((o) => ({ ...o, access }))}
+              options={accessIds(v.access).map((id) => ({ id, ...ACCESS[id] }))}
+            />
+          </div>
+        </div>
+        <div class="defaults-row">
+          <span class="defaults-lb">
+            <Icon n="flag" s />
+            <span>优先级</span>
+          </span>
+          <div class="defaults-ctrl">
+            <Picker
+              label="默认优先级"
+              width={268}
+              value={v.priority}
+              onChange={(priority) => setV((o) => ({ ...o, priority }))}
+              options={PRIORITIES.map(([id, name]) => ({ id, name, mark: <Prio p={id} /> }))}
+            />
+          </div>
+        </div>
+      </div>
+      <div class={'defaults-note' + (danger ? ' warn' : '')} role={danger ? 'status' : 'note'}>
+        <Icon n={danger ? 'triangle-alert' : 'info'} s />
+        <span>{noteText}</span>
+      </div>
     </Modal>
   )
 }

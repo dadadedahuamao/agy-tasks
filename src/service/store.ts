@@ -1,5 +1,27 @@
-// 任务持久化。每个任务一个键，归档任务分块存放
-import type { Settings, Task } from '../shared/types.ts'
+// 任务持久化，每个任务一个键，归档任务分块存放
+import type { Access, Priority, Settings, Task, TaskDefaults } from '../shared/types.ts'
+
+const PRIORITIES = new Set<Priority>(['urgent', 'high', 'normal', 'low'])
+const ACCESS_SET = new Set<Access>(['ask', 'edit', 'auto', 'full'])
+
+/** 归一化持久化存储中的新建任务默认配置，兼容旧版本缺失或异常字段 */
+export function normalizeTaskDefaults(raw: unknown): TaskDefaults | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const src = raw as Record<string, unknown>
+  const model = typeof src.model === 'string' && src.model.trim() ? src.model.trim() : undefined
+  const effort = typeof src.effort === 'string' && src.effort.trim() ? src.effort.trim() : undefined
+  const rawAccess = typeof src.access === 'string' ? (src.access as Access) : undefined
+  const access: Access | undefined = rawAccess && ACCESS_SET.has(rawAccess) ? rawAccess : undefined
+  const rawPriority = typeof src.priority === 'string' ? (src.priority as Priority) : undefined
+  const priority: Priority | undefined = rawPriority && PRIORITIES.has(rawPriority) ? rawPriority : undefined
+  if (!model && !effort && !access && !priority) return undefined
+  return {
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(access ? { access } : {}),
+    ...(priority ? { priority } : {})
+  }
+}
 
 export interface KV {
   get(key: string): Promise<unknown>
@@ -44,9 +66,11 @@ export class Store {
     const meta = ((await this.kv.get('meta')) ?? {}) as { version?: number; nextNo?: number; settings?: Settings; folders?: string[]; hidden?: string[]; probe?: string; first?: Store['first'] }
     if ((meta.version ?? VERSION) > VERSION) this.readOnly = true
     if (meta.settings) {
+      const taskDefaults = normalizeTaskDefaults(meta.settings.taskDefaults)
       this.settings = {
         autoArchiveDays: typeof meta.settings.autoArchiveDays === 'number' ? meta.settings.autoArchiveDays : this.settings.autoArchiveDays,
-        archiveChatWithTask: typeof meta.settings.archiveChatWithTask === 'boolean' ? meta.settings.archiveChatWithTask : true
+        archiveChatWithTask: typeof meta.settings.archiveChatWithTask === 'boolean' ? meta.settings.archiveChatWithTask : true,
+        ...(taskDefaults ? { taskDefaults } : {})
       }
     }
     this.folders = meta.folders ?? []

@@ -125,11 +125,20 @@ export interface Agy {
   model?: string
   effort?: string
 }
-/** 归档相关配置，archiveChatWithTask 默认为 true */
+/** 新建任务的默认配置：模型、推理强度、执行权限与优先级 */
+export interface TaskDefaults {
+  model?: string
+  effort?: string
+  access?: Access
+  priority?: Priority
+}
+/** 看板全局设置，含归档策略与新建任务默认配置 */
 export interface Settings {
   autoArchiveDays: number
   /** 归档任务时自动归档对应会话，恢复任务时同步取消归档 */
   archiveChatWithTask: boolean
+  /** 新建任务、提示词建单与会话建单的默认配置 */
+  taskDefaults?: TaskDefaults
 }
 
 export interface Meta {

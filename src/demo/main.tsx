@@ -103,12 +103,13 @@ function deleteDemoTasks(ids: string[], single: boolean): DeleteResult {
     sessionFailures: []
   }
 }
+let demoSettings = { autoArchiveDays: 7, archiveChatWithTask: true } as Record<string, unknown>
 let no = 35
 const calls: Record<string, (v: any) => unknown> = {
   snapshot: () => {
     if (scene === '41') throw { code: 'unavailable' }
     return {
-      seq: 0, tasks: tasks.map(view), projects, workspaces: places, agy: state.agy, settings: { autoArchiveDays: 7, archiveChatWithTask: true },
+      seq: 0, tasks: tasks.map(view), projects, workspaces: places, agy: state.agy, settings: demoSettings,
       prefer: { workspaceId: 'D:\\work\\shop-web' }, ui: null
     }
   },
@@ -163,7 +164,7 @@ const calls: Record<string, (v: any) => unknown> = {
     tasks[tasks.findIndex((o) => o.id === t.id)] = t
     return { task: push(t) }
   },
-  'settings.save': (v) => ({ autoArchiveDays: 7, archiveChatWithTask: true, ...v }),
+  'settings.save': (v) => (demoSettings = { ...demoSettings, ...v }),
   'image.put': (v) => {
     const parts = (uploads[v.key] ??= [])
     parts.push(v.data)

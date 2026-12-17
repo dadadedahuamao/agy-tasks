@@ -1,6 +1,6 @@
 // 界面和 agy 可以调用的全部方法，以及推送给界面的变化
 import path from 'node:path'
-import type { Change, Changes, Prefer, Status, Task, TaskInput } from '../shared/types.ts'
+import type { Access, Change, Changes, Priority, Status, Task, TaskDefaults, TaskInput } from '../shared/types.ts'
 import { code, findProjects } from '../shared/util.ts'
 import type { ImagePart } from './images.ts'
 import { type Service, UserError } from './service.ts'
@@ -62,7 +62,8 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
     'settings.save': (p) =>
       s.saveSettings({
         ...(typeof p.autoArchiveDays === 'number' ? { autoArchiveDays: p.autoArchiveDays } : {}),
-        ...(typeof p.archiveChatWithTask === 'boolean' ? { archiveChatWithTask: p.archiveChatWithTask } : {})
+        ...(typeof p.archiveChatWithTask === 'boolean' ? { archiveChatWithTask: p.archiveChatWithTask } : {}),
+        ...(Object.hasOwn(p, 'taskDefaults') ? { taskDefaults: p.taskDefaults } : {})
       }),
     'task.save': async ({ where: at, ...p }) => {
       const r = await s.save(p as TaskInput)
@@ -111,20 +112,57 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
 const STATUS: Record<Status, string> = { todo: '未开始', running: '进行中', pending: '待处理', done: '已完成' }
 const line = (t: Task) => ({ code: code(t), title: t.title, project: t.projectName, status: STATUS[t.status], priority: t.priority, due: t.due, waiting_for: t.status === 'pending' ? t.run?.ask?.slice(0, 300) : undefined })
 
-/** 沿用上次的选择。上次的或 agy 默认的模型不在可选范围时，用第一个可选的 */
-function modelFor(s: Service, last: Prefer) {
-  const { models, model } = s.agy
+const PRIORITIES = new Set<Priority>(['urgent', 'high', 'normal', 'low'])
+const ACCESS_SET = new Set<Access>(['ask', 'edit', 'auto', 'full'])
+
+/** 按显式传参与新建任务默认设置解析本次建单使用的模型与推理强度 */
+function modelFor(s: Service, defaults: TaskDefaults | undefined, requested: { model?: string; effort?: string }) {
+  const { models, model: agyDefault } = s.agy
+  const findModel = (val?: string) => {
+    const q = val?.trim()
+    if (!q) return undefined
+    return models.find((m) => m.id === q || m.name.toLowerCase() === q.toLowerCase())
+  }
   const has = (id?: string) => models.some((m) => m.id === id)
-  if (!models.length || (last.model ? has(last.model) : !model || has(model))) return { model: last.model, effort: last.effort }
-  return { model: models[0]!.id, effort: undefined }
+  const reqModel = findModel(requested.model)
+  const defModel = defaults?.model && has(defaults.model) ? defaults.model : undefined
+  let model: string | undefined
+  if (reqModel) model = reqModel.id
+  else if (defModel) model = defModel
+  else if (!models.length || !agyDefault || has(agyDefault)) model = undefined
+  else model = models[0]!.id
+
+  const targetObj = findModel(model ?? agyDefault)
+  const validEffort = (val?: string) => {
+    const q = val?.trim()
+    if (!q) return undefined
+    if (!targetObj?.efforts.length || targetObj.efforts.includes(q)) return q
+    return undefined
+  }
+  const effort = validEffort(requested.effort) ?? (reqModel && reqModel.id !== defModel ? undefined : validEffort(defaults?.effort))
+  return { model, effort }
 }
-/** 供会话工具调用创建任务，支持路径、项目名及当前会话项目占位回退 */
+
+/** 解析本次建单的执行权限，优先显式传参，否则使用默认设置并在账号不支持 auto 时回退 */
+function accessFor(s: Service, defaults: TaskDefaults | undefined, requested?: string): Access {
+  const pick = (val?: string): Access | undefined => {
+    if (!val || !ACCESS_SET.has(val as Access)) return undefined
+    const a = val as Access
+    if (a === 'auto' && !s.agy.auto) return undefined
+    return a
+  }
+  return pick(requested?.trim()) ?? pick(defaults?.access) ?? 'ask'
+}
+
+/** 供会话工具调用创建任务，支持路径、项目名及当前会话项目占位回退，未指定项自动应用默认设置 */
 async function create(s: Service, p: Params) {
   await s.refresh()
   const rawWant = String(p.project ?? '').trim()
   const want = rawWant === '当前会话项目' || rawWant.toLowerCase() === 'current' ? '' : rawWant
   const flat = (x: string) => x.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
-  const last = (await s.snapshot()).prefer
+  const snap = await s.snapshot()
+  const last = snap.prefer
+  const defaults = snap.settings.taskDefaults
   // 目录取最长的匹配，子目录也能找到所在项目
   const byPath = s.workspaces.filter((w) => want && (flat(want) + '/').startsWith(flat(w.path) + '/')).sort((a, b) => b.path.length - a.path.length)[0]
   const named = want && !byPath ? findProjects(s.projects, want) : []
@@ -136,13 +174,22 @@ async function create(s: Service, p: Params) {
   }
   const w = byPath ?? (pick && s.workspaces.find((x) => x.projectId === pick.id)) ?? (want ? undefined : s.workspaces.find((x) => x.id === last.workspaceId) ?? s.workspaces[0])
   if (!w) throw new UserError(`请指定项目。可选：${(named.length ? named : s.projects).slice(0, 30).map((x) => x.name).join('、') || '还没有项目，请先在看板里添加'}`, 'invalid_params')
+  const rawPriority = typeof p.priority === 'string' ? (p.priority as Priority) : undefined
+  const priority: Priority = rawPriority && PRIORITIES.has(rawPriority) ? rawPriority : defaults?.priority ?? 'normal'
+  const chosenModel = modelFor(s, defaults, {
+    model: typeof p.model === 'string' ? p.model : undefined,
+    effort: typeof p.effort === 'string' ? p.effort : undefined
+  })
+  const access = accessFor(s, defaults, typeof p.access === 'string' ? p.access : undefined)
   const r = await s.save({
     title: p.title, desc: p.description ?? '', accept: (Array.isArray(p.acceptance) ? p.acceptance : []).map((text: unknown) => ({ text: String(text), done: false })),
-    projectId: w.projectId, workspaceId: w.id, ...modelFor(s, last), access: 'ask', priority: p.priority ?? 'normal',
+    projectId: w.projectId, workspaceId: w.id, ...chosenModel, access, priority,
     worktree: !!p.worktree, start: p.start, due: p.due, run: !!p.run
   })
   const created = s.store.tasks.get(r.task.id)!
-  console.info(`agy-tasks tool.create 已建单：${code(created)} ${created.title}（${created.projectName}，run=${!!p.run}）`)
+  console.info(
+    `agy-tasks tool.create 已建单：${code(created)} ${created.title}（${created.projectName}，model=${created.model ?? 'default'}，effort=${created.effort ?? 'default'}，access=${created.access}，priority=${created.priority}，run=${!!p.run}）`
+  )
   return { ...line(created), error: r.error }
 }
 function list(s: Service, p: Params) {

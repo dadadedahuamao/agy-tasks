@@ -1,5 +1,5 @@
 // 界面运行环境：时间、数据通道，以及按任务查询项目、目录和模型
-import type { Access, Folder, Meta, Prefer, TaskView, Workspace } from '../shared/types.ts'
+import type { Access, Folder, Meta, Prefer, Priority, TaskView, Workspace } from '../shared/types.ts'
 
 export interface Api {
   request(name: string, input?: unknown): Promise<any>
@@ -44,12 +44,40 @@ export const effortName = (id: string) => EFFORT[id] ?? id
 export const modelOf = (id?: string) => db.agy.models.find((m) => m.id === id)
 /** agy 设置里的默认模型能不能在看板里用：账号支持，并且属于 Gemini 系列 */
 export const defaultWorks = () => !db.agy.model || !db.agy.models.length || !!modelOf(db.agy.model)
-/** 沿用上次的选择；默认模型不可用时选第一个能用的 */
+const PRIORITY_LABEL: Record<Priority, string> = { urgent: '紧急', high: '高', normal: '普通', low: '低' }
+/** 生成 Agy 看板初始的新建任务默认配置 */
+export const initialTaskDefaults = (): { model?: string; effort?: string; access: Access; priority: Priority } => ({
+  model: undefined,
+  effort: undefined,
+  access: 'ask',
+  priority: 'normal'
+})
+/** 解析当前生效的默认模型与推理强度：优先用户已保存的默认设置，默认模型不可用时选首个可用模型 */
 export const defaultModel = (): { model?: string; effort?: string } => {
-  const { model, effort } = db.prefer
-  if (model && modelOf(model)) return { model, effort }
-  const m = db.agy.models[0]
-  return defaultWorks() || !m ? { effort: undefined } : { model: m.id, effort: m.effort }
+  const cfg = db.settings.taskDefaults
+  const savedModel = cfg?.model && modelOf(cfg.model) ? cfg.model : undefined
+  const m = savedModel ? modelOf(savedModel) : defaultWorks() ? modelOf(db.agy.model) : db.agy.models[0]
+  const resolvedModel = savedModel ?? (defaultWorks() || !m ? undefined : m.id)
+  const validEffort = cfg?.effort && (!m?.efforts.length || m.efforts.includes(cfg.effort)) ? cfg.effort : undefined
+  return { model: resolvedModel, effort: validEffort }
+}
+/** 解析当前生效的默认执行权限 */
+export const defaultAccess = (): Access => {
+  const saved = db.settings.taskDefaults?.access
+  if (!saved) return 'ask'
+  if (saved === 'auto' && !db.agy.auto) return 'ask'
+  return saved
+}
+/** 解析当前生效的默认优先级 */
+export const defaultPriority = (): Priority => db.settings.taskDefaults?.priority ?? 'normal'
+/** 生成顶栏默认设置按钮悬停展示的当前配置摘要 */
+export const defaultsSummary = (): string => {
+  const { model, effort } = defaultModel()
+  const modelText = model ? (modelOf(model)?.name ?? model) : '默认模型'
+  const effortText = effort ? effortName(effort) : '跟随模型默认'
+  const accessText = ACCESS[defaultAccess()].name
+  const priorityText = PRIORITY_LABEL[defaultPriority()]
+  return [modelText, effortText, accessText, priorityText].join(' · ')
 }
 export const modelLabel = (t: { model?: string; effort?: string }) => {
   const id = t.model ?? db.agy.model

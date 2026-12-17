@@ -3,14 +3,14 @@ import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Access, Agy, Check, Decision, DeleteResult, DeleteSessionFailure, DeleteSkipped, FeedItem, Folder, FolderList, Meta, Model, Msg, Project, Reason, Run, Settings, Snapshot, Task, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
+import type { Access, Agy, Check, Decision, DeleteResult, DeleteSessionFailure, DeleteSkipped, FeedItem, Folder, FolderList, Meta, Model, Msg, Project, Reason, Run, Settings, Snapshot, Task, TaskDefaults, TaskDetail, TaskInput, TaskView, Workspace } from '../shared/types.ts'
 import { code, DAY } from '../shared/util.ts'
 import { type Any, type Connect, type Link, MISSING, type Note } from './acp.ts'
 import { browse, clientProjects, isDir, isRepo, norm, reveal, toPath } from './folders.ts'
 import * as gitApi from './git.ts'
 import { Images } from './images.ts'
 import { addActivity, type Asked, askText, cut, describe, explain, headline, pushFeed, relative, replay, said, SIGN_IN, signedOut, STOPS, Talk, toRequest } from './items.ts'
-import type { Store } from './store.ts'
+import { normalizeTaskDefaults, type Store } from './store.ts'
 import { talks, type Talks } from './talks.ts'
 import { asksQuestion, DONE_MARK, splitMark } from './text.ts'
 
@@ -1213,17 +1213,30 @@ export class Service {
     }
     await this.images.clean(used, only).catch((e) => this.log('清理图片失败：' + textOf(e)))
   }
-  /** 保存归档设置，支持兼容单传自动归档天数或按字段增量更新 */
-  saveSettings(input: number | Partial<Settings>): Settings {
+  /** 保存看板设置，支持兼容单传自动归档天数或按字段增量更新归档与新建任务默认配置 */
+  saveSettings(input: number | (Partial<Omit<Settings, 'taskDefaults'>> & { taskDefaults?: TaskDefaults | null })): Settings {
     this.writable()
-    const patch: Partial<Settings> = typeof input === 'number' ? { autoArchiveDays: input } : input ?? {}
+    const patch: Partial<Omit<Settings, 'taskDefaults'>> & { taskDefaults?: TaskDefaults | null } =
+      typeof input === 'number' ? { autoArchiveDays: input } : input ?? {}
     const days = patch.autoArchiveDays ?? this.store.settings.autoArchiveDays
     if (![0, 3, 7, 30].includes(days)) throw new UserError('不支持的天数', 'invalid_params')
     const archiveChatWithTask =
       typeof patch.archiveChatWithTask === 'boolean' ? patch.archiveChatWithTask : this.store.settings.archiveChatWithTask
-    this.store.settings = { autoArchiveDays: days, archiveChatWithTask }
+    const hasTaskDefaults = Object.hasOwn(patch, 'taskDefaults')
+    const taskDefaults = hasTaskDefaults
+      ? patch.taskDefaults === null
+        ? undefined
+        : normalizeTaskDefaults(patch.taskDefaults)
+      : this.store.settings.taskDefaults
+    this.store.settings = {
+      autoArchiveDays: days,
+      archiveChatWithTask,
+      ...(taskDefaults ? { taskDefaults } : {})
+    }
     this.store.saveMeta()
-    this.log(`更新归档设置：autoArchiveDays=${days}，archiveChatWithTask=${archiveChatWithTask}`)
+    this.log(
+      `更新看板设置：autoArchiveDays=${days}，archiveChatWithTask=${archiveChatWithTask}，taskDefaults=${JSON.stringify(taskDefaults ?? null)}`
+    )
     this.sweep()
     this.postMeta()
     return this.store.settings

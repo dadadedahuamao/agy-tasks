@@ -217,7 +217,12 @@ test('只提供 Gemini 模型，agy 默认用其他模型时在对话里新建�
   const only = () => [...store.tasks.values()].at(-1)!
   await api('tool.create', { title: '一', project: world.root })
   assert.equal(only().model, 'm-fast')
+  // 单次手动指定模型仅影响当前任务，不改写默认设置
   await s.save(input({ model: 'm-deep', effort: 'low' }))
   await api('tool.create', { title: '二', project: world.root })
-  assert.deepEqual([only().model, only().effort], ['m-deep', 'low'], '沿用上次的选择')
+  assert.deepEqual([only().model, only().effort], ['m-fast', undefined], '未保存默认设置时单次修改不影响后续建单')
+  // 显式保存默认设置后，对话建单自动应用默认配置
+  await api('settings.save', { taskDefaults: { model: 'm-deep', effort: 'low' } })
+  await api('tool.create', { title: '三', project: world.root })
+  assert.deepEqual([only().model, only().effort], ['m-deep', 'low'], '保存默认设置后在对话建单中自动生效')
 })
