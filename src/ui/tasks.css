@@ -547,9 +547,13 @@
   gap: 5px;
   min-width: 0;
 }
-.ot .card-t .proj {
+.ot .card-t .no {
   flex: none;
-  max-width: 70%;
+  color: var(--ink-2);
+}
+.ot .card-t .proj {
+  flex: 0 1 auto;
+  max-width: 55%;
 }
 .ot .proj svg.i {
   width: 13px;

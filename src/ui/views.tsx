@@ -191,7 +191,7 @@ const Quick = ({ t, x, big }: { t: TaskView; x: Actions; big?: boolean }) => {
 const Rank = ({ t }: { t: TaskView }) => (t.priority === 'urgent' || t.priority === 'high' ? <Prio p={t.priority} /> : null)
 
 /* ---------- 看板 ---------- */
-/** 渲染单个任务卡片，顶部始终显示项目名且不显示任务编号，核心按钮前置到卡片底部，批量模式下支持点击勾选并禁用拖拽与底栏操作 */
+/** 渲染单个任务卡片，顶部依次显示任务编号、项目名和分支，核心按钮前置到卡片底部，批量模式下支持点击勾选并禁用拖拽与底栏操作 */
 function Card({ t, q, x, batch }: { t: TaskView; q: string; x: Actions; batch?: BatchSelect }) {
   const r = t.run
   const what = t.reason === 'permission' && r?.request?.what
@@ -227,6 +227,9 @@ function Card({ t, q, x, batch }: { t: TaskView; q: string; x: Actions; batch?: 
     >
       {t.status === 'running' && r && <Wave v={spark(r.calls, env.now())} />}
       <div class="card-t">
+        <span class="num no">
+          <Hit text={code(t)} q={q} />
+        </span>
         <span class="proj trunc">
           <Icon n="folder" />
           <span class="trunc">
@@ -366,6 +369,7 @@ export function Inbox({ list, x }: { list: TaskView[]; x: Actions }) {
         return (
           <article class={'mail' + (t.reason === 'failed' ? ' bad' : '')} key={t.id} aria-label={`${code(t)} ${t.title}`}>
             <header>
+              <span class="num no">{code(t)}</span>
               <span class="proj">
                 <Icon n="folder" />
                 {projectName(t)}
