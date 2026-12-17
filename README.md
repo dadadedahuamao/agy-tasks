@@ -4,7 +4,7 @@
   <p><strong>面向 Antigravity 客户端与 <code>agy</code> 命令行的跨项目任务看板插件</strong></p>
   <p>客户端整页与会话侧栏联动、<code>/agy-tasks</code> 本地安全网页、Gemini 模型与推理强度、4 档权限控制、等你处理收件箱、Git Worktree 隔离、单实例常驻后台与终端互斥同步</p>
   <p>
-    <a href="https://github.com/dadadedahuamao/agy-tasks"><img src="https://img.shields.io/badge/Version-v1.5.0-2563eb" height="20" alt="Version v1.5.0" /></a>
+    <a href="https://github.com/dadadedahuamao/agy-tasks"><img src="https://img.shields.io/badge/Version-v1.6.0-2563eb" height="20" alt="Version v1.6.0" /></a>
     <img src="https://img.shields.io/badge/Antigravity-App%20%2B%20agy%20CLI-0f172a" height="20" alt="Antigravity App + agy CLI" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
@@ -306,6 +306,10 @@ npm run check
 ---
 
 ## 更新日志
+
+### v1.6.0
+- 新增右下角更新推送浮卡，支持一键更新与「忽略此版本」持久化记录
+- 同步三端统一版本至 v1.6.0 并更新交互原型
 
 ### v1.5.0
 - 连接 Antigravity 客户端后，任务改为在客户端会话里执行并支持整页跳转至左侧对应会话，旧命令行会话打开或继续时自动迁移并保留记录
