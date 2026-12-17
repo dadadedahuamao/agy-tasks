@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileKV } from '../src/service/files.ts'
+import { parseProxyUrl, readEnvProxy, shouldBypassProxy } from '../src/service/http.ts'
 import { Updater } from '../src/service/updater.ts'
 import { createZip } from '../src/service/zip.ts'
 import { compareVersions, isNewerVersion } from '../src/shared/update.ts'
@@ -28,6 +29,14 @@ test('版本号数值比较满足 SemVer 规范', () => {
   assert.equal(compareVersions('1.1.10', '1.1.9'), 1)
   assert.equal(isNewerVersion('1.1.10', '1.1.9'), true)
   assert.equal(isNewerVersion('1.0.6', '1.1.0'), false)
+})
+
+test('代理地址解析支持 Windows 多协议格式、环境变量与 NO_PROXY 绕过规则', () => {
+  assert.equal(parseProxyUrl('127.0.0.1:7890')?.port, 7890)
+  assert.equal(parseProxyUrl('http=127.0.0.1:7890;https=127.0.0.1:7891')?.port, 7891)
+  const envCfg = readEnvProxy({ HTTPS_PROXY: 'http://127.0.0.1:8080', NO_PROXY: 'localhost,*.corp.local' })
+  assert.equal(shouldBypassProxy('a.corp.local', envCfg?.bypass ?? []), true)
+  assert.equal(shouldBypassProxy('github.com', envCfg?.bypass ?? []), false)
 })
 
 test('Agy Tasks 热升级：逐文件刷新、清理旧文件、保留存量数据且校验篡改保护原版本', async () => {
