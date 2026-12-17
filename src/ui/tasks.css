@@ -1049,11 +1049,11 @@
   scrollbar-color: var(--line-2) transparent;
 }
 .ot .tbl {
-  min-width: 720px;
+  min-width: 940px;
 }
 .ot .tr {
   display: grid;
-  grid-template-columns: minmax(230px, 1fr) minmax(120px, 190px) 124px 72px 104px 108px;
+  grid-template-columns: minmax(220px, 1fr) minmax(110px, 176px) 116px 68px 96px 260px;
   align-items: center;
   gap: 12px;
   height: 46px;
@@ -1085,6 +1085,11 @@
 }
 .ot .tr .end {
   justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ot .tr .end > * {
+  flex: none;
 }
 .ot .tr .id {
   color: var(--ink-3);
@@ -2668,15 +2673,24 @@
   margin: 0 16px 10px;
 }
 .ot.w-s .tbl {
-  min-width: 0;
+  min-width: 540px;
 }
 .ot.w-s .tr {
-  grid-template-columns: minmax(0, 1fr) 112px 92px;
+  grid-template-columns: minmax(140px, 1fr) 104px 256px;
   gap: 10px;
 }
 .ot.w-s .tr > :nth-child(3),
 .ot.w-s .tr > :nth-child(4),
 .ot.w-s .tr > :nth-child(5) {
+  display: none;
+}
+.ot.w-xs .tbl {
+  min-width: 400px;
+}
+.ot.w-xs .tr {
+  grid-template-columns: minmax(120px, 1fr) 256px;
+}
+.ot.w-xs .tr > :nth-child(2) {
   display: none;
 }
 .ot.w-s .tl {
