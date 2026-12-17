@@ -4,7 +4,7 @@
   <p><strong>面向 Antigravity 客户端与 <code>agy</code> 命令行的跨项目任务看板插件</strong></p>
   <p>客户端整页与会话侧栏联动、<code>/agy-tasks</code> 本地安全网页、Gemini 模型与推理强度、4 档权限控制、等你处理收件箱、Git Worktree 隔离、单实例常驻后台与终端互斥同步</p>
   <p>
-    <a href="https://github.com/dadadedahuamao/agy-tasks"><img src="https://img.shields.io/badge/Version-v1.4.0-2563eb" height="20" alt="Version v1.4.0" /></a>
+    <a href="https://github.com/dadadedahuamao/agy-tasks"><img src="https://img.shields.io/badge/Version-v1.5.0-2563eb" height="20" alt="Version v1.5.0" /></a>
     <img src="https://img.shields.io/badge/Antigravity-App%20%2B%20agy%20CLI-0f172a" height="20" alt="Antigravity App + agy CLI" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
@@ -306,6 +306,11 @@ npm run check
 ---
 
 ## 更新日志
+
+### v1.5.0
+- 连接 Antigravity 客户端后，任务改为在客户端会话里执行并支持整页跳转至左侧对应会话，旧命令行会话打开或继续时自动迁移并保留记录
+- 后台支持脱离宿主进程组独立保活与高频会话归档重试，归档与恢复时实时透出会话暂忙状态提示并打破页面与后台缓存
+- 任务卡片和「等你处理」恢复显示任务编号，项目筛选合并进筛选弹窗，「执行任务」按钮统一为白色样式，修复窄窗口新建按钮裁切与列表视图操作列重叠问题
 
 ### v1.4.0
 - 恢复看板内嵌会话弹窗并保留终端打开备用入口，补充客户端会话交互原型页
