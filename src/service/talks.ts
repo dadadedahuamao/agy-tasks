@@ -16,9 +16,11 @@ export interface Talks {
   archive?(id: string): Promise<boolean>
   /** 调用 Antigravity ConversationService 取消归档指定会话，环境未提供服务地址时返回 false */
   unarchive?(id: string): Promise<boolean>
-  /** 调用 Antigravity ConversationService 删除指定会话，环境未提供服务地址时返回 false */
+  /** 优先通过 agy CLI 清理本地会话，并兼容调用 Antigravity ConversationService 删除指定会话 */
   delete?(id: string): Promise<boolean>
 }
+
+const NOT_FOUND = /not[_\s-]*found|no such|does not exist/i
 
 /** 通过 Antigravity ConversationService 更新会话的归档标记 */
 async function setConversationArchived(id: string, archived: boolean): Promise<boolean> {
@@ -43,7 +45,7 @@ async function setConversationArchived(id: string, archived: boolean): Promise<b
 }
 
 /** 通过 Antigravity ConversationService 删除指定会话，未提供凭据时返回 false */
-async function deleteConversation(id: string): Promise<boolean> {
+async function deleteConversationByService(id: string): Promise<boolean> {
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim()
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim()
   if (!addr || !csrf) return false
@@ -60,10 +62,48 @@ async function deleteConversation(id: string): Promise<boolean> {
   if (res.status === 404) return true
   if (!res.ok) {
     const body = (await res.text().catch(() => '')).trim().slice(0, 200)
-    if (/not[_\s-]*found/i.test(body)) return true
+    if (NOT_FOUND.test(body)) return true
     throw new Error(`HTTP ${res.status}${body ? `：${body}` : ''}`)
   }
   return true
+}
+
+/** 通过 agy CLI 删除本地保存的指定会话，会话不存在时幂等返回 true，未找到命令行时返回 false */
+async function deleteConversationByCli(id: string): Promise<boolean> {
+  const cmd = await locate()
+  if (!cmd) return false
+  try {
+    await run(cmd[0]!, [...cmd.slice(1), 'conversations', 'clean', '--yes', id])
+    return true
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e)
+    if (NOT_FOUND.test(msg)) return true
+    throw new Error(`执行 agy conversations clean 失败：${msg}`)
+  }
+}
+
+/** 同步删除指定 agy 会话：优先调用 agy CLI 清理本地会话，同时兼容存在凭据时通知 ConversationService */
+export async function deleteConversation(id: string): Promise<boolean> {
+  const targetId = String(id ?? '').trim()
+  if (!targetId) return false
+  let cliCleaned = false
+  let cliError: unknown
+  try {
+    cliCleaned = await deleteConversationByCli(targetId)
+  } catch (e) {
+    cliError = e
+  }
+  let serviceCleaned = false
+  let serviceError: unknown
+  try {
+    serviceCleaned = await deleteConversationByService(targetId)
+  } catch (e) {
+    serviceError = e
+  }
+  if (cliCleaned || serviceCleaned) return true
+  if (cliError) throw cliError
+  if (serviceError) throw serviceError
+  return false
 }
 export const geminiDir = () => process.env.AGY_TASKS_GEMINI || path.join(os.homedir(), '.gemini')
 const file = (id: string) => path.join(geminiDir(), 'antigravity-cli', 'conversations', id + '.db')
