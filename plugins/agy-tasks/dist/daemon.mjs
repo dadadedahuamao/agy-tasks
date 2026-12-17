@@ -139,7 +139,7 @@ var connect = async (cwd, full) => {
     })
   };
   try {
-    await link.call("initialize", { protocolVersion: 1, clientInfo: { name: "agy-tasks", title: "Agy Tasks", version: "1.0.2" }, clientCapabilities: { elicitation: { form: {} } } }, 3e4);
+    await link.call("initialize", { protocolVersion: 1, clientInfo: { name: "agy-tasks", title: "Agy Tasks", version: "1.0.3" }, clientCapabilities: { elicitation: { form: {} } } }, 3e4);
   } catch (e) {
     void link.close();
     throw e;
@@ -2450,7 +2450,7 @@ var server = createServer2((socket) => {
       if (given.length !== token.length || !timingSafeEqual2(given, token)) return void socket.destroy();
       known = true;
       sockets.add(socket);
-      return send({ hello: { version: "1.0.2", busy: s.running > 0 } });
+      return send({ hello: { version: "1.0.3", busy: s.running > 0 } });
     }
     if (m.method === "quit") {
       if (s.running) return send({ id: m.id, error: { message: "正在执行任务", code: "conflict" } });
@@ -2484,7 +2484,7 @@ if (process.platform !== "win32") {
   await rm3(address, { force: true });
 }
 server.listen(address, () => {
-  log(`启动 ${"1.0.2"}，进程 ${process.pid}`);
+  log(`启动 ${"1.0.3"}，进程 ${process.pid}`);
   if (stay) {
     console.log("看板的后台已启动。关闭 agy 后任务会继续执行，按 Ctrl + C 停止。");
     void openWeb(args.includes("--quiet")).then((o) => console.log("网页地址：" + (o.link ?? o.url)), (e) => console.log(e.message));
