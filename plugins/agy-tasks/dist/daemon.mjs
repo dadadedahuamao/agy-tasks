@@ -2744,6 +2744,14 @@ function buildResponse(status, headers, body, finalUrl) {
 function openProxyTunnel(proxy, targetHost, targetPort, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(Object.assign(new Error("请求已取消"), { name: "AbortError" }));
+    let settled = false;
+    let tlsSocket;
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      fn();
+    };
     const headers = { Host: `${targetHost}:${targetPort}` };
     if (proxy.auth) headers["Proxy-Authorization"] = proxy.auth;
     const req = http.request({
@@ -2755,41 +2763,45 @@ function openProxyTunnel(proxy, targetHost, targetPort, signal) {
     });
     const onAbort = () => {
       req.destroy();
-      reject(Object.assign(new Error("连接代理超时"), { name: "AbortError" }));
+      tlsSocket?.destroy();
+      finish(() => reject(Object.assign(new Error("连接代理超时"), { name: "AbortError" })));
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    req.on("connect", (res, socket) => {
-      signal?.removeEventListener("abort", onAbort);
+    req.on("connect", (res, socket, head2) => {
+      if (settled) {
+        socket.destroy();
+        return;
+      }
       if (res.statusCode !== 200) {
         socket.destroy();
-        return reject(new Error(`代理隧道建立失败（HTTP ${res.statusCode}）`));
+        return finish(() => reject(new Error(`代理隧道建立失败（HTTP ${res.statusCode}）`)));
       }
-      const tlsSocket = tls.connect({ socket, servername: targetHost });
-      tlsSocket.once("error", (err) => reject(err));
-      tlsSocket.once("secureConnect", () => resolve(tlsSocket));
+      if (head2?.length) socket.unshift(head2);
+      tlsSocket = tls.connect({ socket, servername: targetHost });
+      tlsSocket.once("error", (err) => {
+        tlsSocket?.destroy();
+        finish(() => reject(err));
+      });
+      tlsSocket.once("secureConnect", () => finish(() => resolve(tlsSocket)));
     });
-    req.on("error", (err) => {
-      signal?.removeEventListener("abort", onAbort);
-      reject(err);
-    });
+    req.on("error", (err) => finish(() => reject(err)));
     req.end();
   });
 }
-async function sendOnce(target, headers, proxy, signal) {
+async function sendOnce(target, headers, proxy, signal, openTunnel = openProxyTunnel) {
   const isHttps = target.protocol === "https:";
   const port = Number(target.port) || (isHttps ? 443 : 80);
   if (proxy && isHttps) {
-    const tlsSocket = await openProxyTunnel(proxy, target.hostname, port, signal);
+    const tlsSocket = await openTunnel(proxy, target.hostname, port, signal);
     return new Promise((resolve, reject) => {
-      const req = https.request(
+      const req = http.request(
         {
           hostname: target.hostname,
           port,
           path: target.pathname + target.search,
           method: "GET",
-          headers: { ...headers, Connection: "close" },
-          createConnection: () => tlsSocket,
-          agent: false
+          headers: { Host: target.host, ...headers, Connection: "close" },
+          createConnection: () => tlsSocket
         },
         (res) => {
           const chunks = [];
@@ -2812,6 +2824,7 @@ async function sendOnce(target, headers, proxy, signal) {
       signal?.addEventListener("abort", onAbort, { once: true });
       req.on("error", (err) => {
         signal?.removeEventListener("abort", onAbort);
+        tlsSocket.destroy();
         reject(err);
       });
       req.on("close", () => signal?.removeEventListener("abort", onAbort));
@@ -2852,7 +2865,11 @@ async function sendOnce(target, headers, proxy, signal) {
     req.end();
   });
 }
-function createProxyAwareFetch(log2) {
+function createProxyAwareFetch(logOrOpts) {
+  const opts = typeof logOrOpts === "function" ? { log: logOrOpts } : logOrOpts ?? {};
+  const log2 = opts.log;
+  const resolveProxy = opts.detectProxy ?? detectProxy;
+  const openTunnel = opts.openTunnel ?? openProxyTunnel;
   return (async (input, init) => {
     const initialUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const signal = init?.signal ?? void 0;
@@ -2866,14 +2883,14 @@ function createProxyAwareFetch(log2) {
     let currentUrl = new URL(initialUrl);
     let currentHeaders = { ...baseHeaders };
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const proxy = await detectProxy(currentUrl.hostname);
+      const proxy = await resolveProxy(currentUrl.hostname);
       let raw;
       try {
-        raw = await sendOnce(currentUrl, currentHeaders, proxy, signal);
+        raw = await sendOnce(currentUrl, currentHeaders, proxy, signal, openTunnel);
       } catch (err) {
         if (proxy && err?.name !== "AbortError") {
           log2?.(`通过代理（${proxy.source}: ${proxy.url}）请求 ${currentUrl.hostname} 失败（${err.message}），尝试直连回退`);
-          raw = await sendOnce(currentUrl, currentHeaders, null, signal);
+          raw = await sendOnce(currentUrl, currentHeaders, null, signal, openTunnel);
         } else {
           throw err;
         }
