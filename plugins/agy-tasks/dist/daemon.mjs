@@ -6,12 +6,12 @@ var __export = (target, all) => {
 
 // src/service/daemon.ts
 import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { appendFile, mkdir as mkdir6, rm as rm4, stat as stat6 } from "node:fs/promises";
-import { createServer as createServer2 } from "node:net";
-import path11 from "node:path";
+import { appendFile, mkdir as mkdir6, rm as rm5, stat as stat6 } from "node:fs/promises";
+import { createServer as createServer3 } from "node:net";
+import path12 from "node:path";
 
 // src/service/api.ts
-import path7 from "node:path";
+import path8 from "node:path";
 
 // src/shared/util.ts
 var DAY = 864e5;
@@ -47,8 +47,8 @@ function buildPromptText(input) {
 
 // src/service/service.ts
 import { stat as stat5 } from "node:fs/promises";
-import os4 from "node:os";
-import path6 from "node:path";
+import os5 from "node:os";
+import path7 from "node:path";
 import { pathToFileURL } from "node:url";
 
 // src/service/acp.ts
@@ -167,19 +167,111 @@ var connect = async (cwd, full) => {
 };
 
 // src/service/folders.ts
-import { execFile as execFile2, spawn as spawn2 } from "node:child_process";
-import { readdir, readFile, stat as stat2 } from "node:fs/promises";
-import os3 from "node:os";
-import path3 from "node:path";
+import { execFile as execFile2, spawn as spawn3 } from "node:child_process";
+import { readdir, readFile as readFile2, stat as stat2 } from "node:fs/promises";
+import os4 from "node:os";
+import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/service/talks.ts
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
+import os3 from "node:os";
+import path3 from "node:path";
+
+// src/service/hub.ts
+import { spawn as spawn2 } from "node:child_process";
+import { readFile, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import os2 from "node:os";
 import path2 from "node:path";
+var NoHub = class extends Error {
+};
+var START = 2e4;
+var IDLE = 1e4;
+var current;
+var idle;
+var pause = (ms) => new Promise((r) => setTimeout(r, ms));
+var freePort = () => new Promise((ok, no) => {
+  const s2 = createServer();
+  s2.on("error", no);
+  s2.listen(0, "127.0.0.1", () => {
+    const { port } = s2.address();
+    s2.close(() => ok(port));
+  });
+});
+async function start(gemini) {
+  const cmd = await locate();
+  if (!cmd) throw new NoHub("没有找到 agy 命令行");
+  const port = await freePort();
+  const found = path2.join(gemini, "antigravity-cli", "daemon", `hub_${port}.json`);
+  await rm(found, { force: true });
+  const child = spawn2(cmd[0], [...cmd.slice(1), "--hub", "--hub-port", String(port)], { cwd: os2.tmpdir(), env: cleanEnv(), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+  let tail = "";
+  let ended = false;
+  child.stderr.setEncoding("utf8").on("data", (d) => tail = (tail + d).slice(-2e3));
+  child.on("error", (e) => {
+    tail = e.message;
+    ended = true;
+  });
+  child.on("exit", () => ended = true);
+  for (const end = Date.now() + START; Date.now() < end && !ended; await pause(100)) {
+    const info = await readFile(found, "utf8").then(JSON.parse, () => void 0);
+    if (info?.csrfToken && info.httpPort === port) return { base: `http://127.0.0.1:${port}`, token: info.csrfToken, child, found };
+  }
+  child.kill();
+  await rm(found, { force: true }).catch(() => {
+  });
+  if (/flag provided but not defined|unknown flag/i.test(tail)) throw new NoHub("当前 agy 版本不支持会话归档，请先升级 agy");
+  throw new Error("agy 会话服务没有启动成功" + (tail.trim() ? "：" + tail.trim().split("\n").at(-1).slice(0, 300) : ""));
+}
+async function stopHub() {
+  clearTimeout(idle);
+  const p = current;
+  current = void 0;
+  const hub = await p?.catch(() => void 0);
+  if (!hub) return;
+  if (hub.child.exitCode === null && hub.child.signalCode === null)
+    await new Promise((ok) => {
+      const timer = setTimeout(ok, 3e3);
+      hub.child.once("exit", () => {
+        clearTimeout(timer);
+        ok();
+      });
+      hub.child.kill();
+    });
+  await rm(hub.found, { force: true }).catch(() => {
+  });
+}
+async function archiveByHub(gemini, id, archived) {
+  clearTimeout(idle);
+  const p = current ??= start(gemini);
+  try {
+    const hub = await p;
+    const res = await fetch(`${hub.base}/product.v1.ConversationService/UpdateConversation`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1", "x-antigravity-csrf-token": hub.token },
+      body: JSON.stringify({ conversationId: id, annotations: { archived } }),
+      signal: AbortSignal.timeout(1e4)
+    });
+    if (res.status === 404) return false;
+    if (!res.ok) throw new Error(`HTTP ${res.status}：${(await res.text().catch(() => "")).trim().slice(0, 200)}`);
+    return true;
+  } catch (e) {
+    if (current === p) await stopHub();
+    throw e;
+  } finally {
+    if (current === p) {
+      clearTimeout(idle);
+      idle = setTimeout(() => void stopHub(), IDLE);
+    }
+  }
+}
+
+// src/service/talks.ts
 var NOT_FOUND = /not[_\s-]*found|no such|does not exist/i;
 async function setConversationArchived(id, archived) {
+  if (await stat(file(id)).catch(() => null)) return archiveByHub(geminiDir(), id, archived);
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
   if (!addr || !csrf) return false;
@@ -193,6 +285,7 @@ async function setConversationArchived(id, archived) {
     body: JSON.stringify({ conversationId: id, annotations: { archived } }),
     signal: AbortSignal.timeout(1e4)
   });
+  if (res.status === 404) return false;
   if (!res.ok) {
     const body = (await res.text().catch(() => "")).trim().slice(0, 200);
     throw new Error(`HTTP ${res.status}${body ? `：${body}` : ""}`);
@@ -255,8 +348,8 @@ async function deleteConversation(id) {
   if (serviceError) throw serviceError;
   return false;
 }
-var geminiDir = () => process.env.AGY_TASKS_GEMINI || path2.join(os2.homedir(), ".gemini");
-var file = (id) => path2.join(geminiDir(), "antigravity-cli", "conversations", id + ".db");
+var geminiDir = () => process.env.AGY_TASKS_GEMINI || path3.join(os3.homedir(), ".gemini");
+var file = (id) => path3.join(geminiDir(), "antigravity-cli", "conversations", id + ".db");
 var run = (cmd, args2, env = cleanEnv()) => new Promise((ok, no) => execFile(cmd, args2, { windowsHide: true, timeout: 2e4, env, maxBuffer: 4 << 20 }, (e, out, err) => e ? no(new Error(err.trim() || e.message)) : ok(out)));
 var sh = (s2) => `'${s2.replace(/'/g, `'\\''`)}'`;
 var talks = {
@@ -274,7 +367,7 @@ var talks = {
   async show(id, cwd) {
     const cmd = await locate();
     if (!cmd) throw new Error("没有找到 agy 命令行");
-    const dir2 = await stat(cwd).catch(() => null) ? cwd : os2.homedir();
+    const dir2 = await stat(cwd).catch(() => null) ? cwd : os3.homedir();
     if (process.platform === "win32") {
       const script = "$a = @($env:AT_ARGS -split '\\|'); Start-Process -FilePath $env:AT_EXE -ArgumentList $a -WorkingDirectory ([Management.Automation.WildcardPattern]::Escape($env:AT_DIR))";
       await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { ...cleanEnv(), AT_EXE: cmd[0], AT_ARGS: [...cmd.slice(1).map((x) => `"${x}"`), "--conversation", id].join("|"), AT_DIR: dir2 });
@@ -290,8 +383,8 @@ end tell`]);
     }
     for (const [term, ...args2] of [["x-terminal-emulator", "-e"], ["gnome-terminal", "--"], ["konsole", "-e"], ["xterm", "-e"]])
       if (await run("which", [term]).then(() => true, () => false)) {
-        const { spawn: spawn3 } = await import("node:child_process");
-        spawn3(term, [...args2, "sh", "-c", line2], { detached: true, stdio: "ignore", env: cleanEnv() }).on("error", () => {
+        const { spawn: spawn4 } = await import("node:child_process");
+        spawn4(term, [...args2, "sh", "-c", line2], { detached: true, stdio: "ignore", env: cleanEnv() }).on("error", () => {
         }).unref();
         return;
       }
@@ -299,13 +392,14 @@ end tell`]);
   },
   archive: (id) => setConversationArchived(id, true),
   unarchive: (id) => setConversationArchived(id, false),
-  delete: (id) => deleteConversation(id)
+  delete: (id) => deleteConversation(id),
+  close: stopHub
 };
 
 // src/service/folders.ts
-var norm = (p) => process.platform === "win32" ? path3.resolve(p).toLowerCase() : path3.resolve(p);
+var norm = (p) => process.platform === "win32" ? path4.resolve(p).toLowerCase() : path4.resolve(p);
 var isDir = (p) => stat2(p).then((s2) => s2.isDirectory(), () => false);
-var isRepo = (p) => stat2(path3.join(p, ".git")).then(() => true, () => false);
+var isRepo = (p) => stat2(path4.join(p, ".git")).then(() => true, () => false);
 var HIDDEN = /^(\.|\$)|^(node_modules|System Volume Information|Recovery|Config\.Msi)$/i;
 var byName = (a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true, sensitivity: "base" });
 var drives = async () => {
@@ -317,30 +411,30 @@ async function browse(given, added) {
   const win = process.platform === "win32";
   const text = given?.trim().replace(/^["']|["']$/g, "");
   if (!text && win) return { path: "", list: await drives() };
-  const home = text?.replace(/^~(?=$|[\\/])/, os3.homedir()) ?? os3.homedir();
-  const dir2 = path3.resolve(/^[a-z]:$/i.test(home) ? home + "\\" : home);
-  if (!path3.isAbsolute(/^[a-z]:$/i.test(home) ? home + "\\" : home)) throw Object.assign(new Error("请填写完整的文件夹路径"), { code: "invalid_params" });
+  const home = text?.replace(/^~(?=$|[\\/])/, os4.homedir()) ?? os4.homedir();
+  const dir2 = path4.resolve(/^[a-z]:$/i.test(home) ? home + "\\" : home);
+  if (!path4.isAbsolute(/^[a-z]:$/i.test(home) ? home + "\\" : home)) throw Object.assign(new Error("请填写完整的文件夹路径"), { code: "invalid_params" });
   const list2 = await readdir(dir2, { withFileTypes: true }).catch((e) => {
     throw Object.assign(new Error(e.code === "ENOENT" ? "没有这个文件夹" : e.code === "ENOTDIR" ? "这是一个文件，不是文件夹" : "没有权限打开这个文件夹"), { code: "invalid_params" });
   });
   const names = list2.filter((d) => (d.isDirectory() || d.isSymbolicLink()) && !HIDDEN.test(d.name)).slice(0, 500);
   const rows = await Promise.all(
     names.map(async (d) => {
-      const p = path3.join(dir2, d.name);
+      const p = path4.join(dir2, d.name);
       if (d.isSymbolicLink() && !await isDir(p)) return null;
       return { name: d.name, path: p, git: await isRepo(p), added: added(p) || void 0 };
     })
   );
-  const up = path3.dirname(dir2);
+  const up = path4.dirname(dir2);
   return { path: dir2, parent: up === dir2 ? win ? "" : void 0 : up, git: await isRepo(dir2), added: added(dir2) || void 0, list: rows.filter((r) => !!r).sort(byName) };
 }
 async function clientProjects() {
-  const dir2 = path3.join(geminiDir(), "config", "projects");
+  const dir2 = path4.join(geminiDir(), "config", "projects");
   const files = (await readdir(dir2).catch(() => [])).filter((f) => f.endsWith(".json"));
   const out = await Promise.all(
     files.map(async (f) => {
       try {
-        const p = JSON.parse(await readFile(path3.join(dir2, f), "utf8"));
+        const p = JSON.parse(await readFile2(path4.join(dir2, f), "utf8"));
         if (p.archived) return null;
         const roots = [];
         const walk = (v) => {
@@ -353,7 +447,7 @@ async function clientProjects() {
           }
         };
         walk(p.projectResources);
-        return roots.length ? { name: String(p.name || path3.basename(roots[0])), roots } : null;
+        return roots.length ? { name: String(p.name || path4.basename(roots[0])), roots } : null;
       } catch {
         return null;
       }
@@ -363,17 +457,17 @@ async function clientProjects() {
 }
 var toPath = (uri) => {
   try {
-    return path3.resolve(fileURLToPath(uri));
+    return path4.resolve(fileURLToPath(uri));
   } catch {
     return void 0;
   }
 };
 var reveal = (file2) => new Promise((ok, no) => {
   if (process.platform === "win32") {
-    spawn2("explorer.exe", [`/select,"${file2}"`], { detached: true, stdio: "ignore", windowsVerbatimArguments: true }).on("error", no).on("spawn", ok).unref();
+    spawn3("explorer.exe", [`/select,"${file2}"`], { detached: true, stdio: "ignore", windowsVerbatimArguments: true }).on("error", no).on("spawn", ok).unref();
     return;
   }
-  const [cmd, ...args2] = process.platform === "darwin" ? ["open", "-R", file2] : ["xdg-open", path3.dirname(file2)];
+  const [cmd, ...args2] = process.platform === "darwin" ? ["open", "-R", file2] : ["xdg-open", path4.dirname(file2)];
   execFile2(cmd, args2, (e) => e ? no(new Error("打不开文件所在的文件夹")) : ok());
 });
 var launch = (url) => new Promise((ok, no) => {
@@ -394,8 +488,8 @@ __export(git_exports, {
   trees: () => trees
 });
 import { execFile as execFile3 } from "node:child_process";
-import { mkdir, readFile as readFile2, stat as stat3 } from "node:fs/promises";
-import path4 from "node:path";
+import { mkdir, readFile as readFile3, stat as stat3 } from "node:fs/promises";
+import path5 from "node:path";
 var run2 = (cwd, args2, timeout = 1e4) => new Promise(
   (ok, no) => execFile3(
     "git",
@@ -410,7 +504,7 @@ async function lineCount(file2) {
   try {
     const s2 = await stat3(file2);
     if (!s2.isFile() || s2.size > 1 << 20) return 0;
-    const t = await readFile2(file2);
+    const t = await readFile3(file2);
     if (t.includes(0)) return 0;
     let n = 0;
     for (const b of t) if (b === 10) n++;
@@ -434,7 +528,7 @@ async function changes(root, base) {
       const p = rest.join("	");
       if (p) out.push({ path: p, add: Number(add) || 0, del: Number(del) || 0 });
     }
-    for (const p of extra.split("\0").filter(Boolean).slice(0, MAX)) out.push({ path: p, add: await lineCount(path4.join(dir2, p)), del: 0 });
+    for (const p of extra.split("\0").filter(Boolean).slice(0, MAX)) out.push({ path: p, add: await lineCount(path5.join(dir2, p)), del: 0 });
     return out;
   } catch {
     return null;
@@ -448,13 +542,13 @@ async function trees(root) {
   const out = await git(root, "worktree", "list", "--porcelain").catch(() => null);
   if (out === null) return null;
   return out.split(/\r?\n\r?\n/).filter((b) => b.startsWith("worktree ") && !/^(bare|prunable)/m.test(b)).map((b) => ({
-    path: path4.normalize(/^worktree (.+)$/m.exec(b)[1]),
+    path: path5.normalize(/^worktree (.+)$/m.exec(b)[1]),
     branch: /^branch refs\/heads\/(.+)$/m.exec(b)?.[1] ?? /^HEAD (\w{7})/m.exec(b)?.[1] ?? ""
   }));
 }
 async function addTree(root, dir2, branch) {
   if (!await head(root)) throw new Error("仓库还没有任何提交，不能新建工作树");
-  await mkdir(path4.dirname(dir2), { recursive: true });
+  await mkdir(path5.dirname(dir2), { recursive: true });
   const taken = async (n, p) => await stat3(p).then(() => true, () => false) || await git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + n).then(() => true, () => false);
   for (let i = 1; i < 50; i++) {
     const end = i > 1 ? "-" + i : "";
@@ -471,8 +565,8 @@ async function removeTree(dir2) {
 }
 
 // src/service/images.ts
-import { mkdir as mkdir2, readdir as readdir2, readFile as readFile3, rm, stat as stat4, writeFile } from "node:fs/promises";
-import path5 from "node:path";
+import { mkdir as mkdir2, readdir as readdir2, readFile as readFile4, rm as rm2, stat as stat4, writeFile } from "node:fs/promises";
+import path6 from "node:path";
 var NAME = /^[a-z0-9]+-[a-z0-9]+\.(png|jpg|gif|webp)$/;
 var TYPE = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 var THUMB = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
@@ -489,7 +583,7 @@ var Images = class _Images {
   static valid = (id) => typeof id === "string" && NAME.test(id);
   file(id) {
     if (!_Images.valid(id)) throw invalid("图片编号不正确");
-    return path5.join(this.dir, id);
+    return path6.join(this.dir, id);
   }
   /** 单条请求有大小上限，图片分段上传。收到最后一段时返回编号 */
   async put(p) {
@@ -516,16 +610,16 @@ var Images = class _Images {
   }
   /** 文件已经丢失时返回空 */
   thumb(id) {
-    return readFile3(this.file(id) + ".thumb", "utf8").catch(() => null);
+    return readFile4(this.file(id) + ".thumb", "utf8").catch(() => null);
   }
   async read(id, i) {
-    const b = await readFile3(this.file(id)).catch(() => null);
+    const b = await readFile4(this.file(id)).catch(() => null);
     if (!b) return null;
     return { n: Math.max(1, Math.ceil(b.length / PART)), type: TYPE[id.split(".")[1]], data: b.subarray(i * PART, (i + 1) * PART).toString("base64") };
   }
   /** 随任务说明发给 agy 的原图 */
   async load(id) {
-    const b = await readFile3(this.file(id)).catch(() => null);
+    const b = await readFile4(this.file(id)).catch(() => null);
     return b && { mimeType: TYPE[id.split(".")[1]], data: b.toString("base64") };
   }
   /** 删除没有被引用的图片。only 只检查指定的几张，不看存放时间 */
@@ -538,8 +632,8 @@ var Images = class _Images {
         const at = (await stat4(f).catch(() => null))?.mtimeMs;
         if (!at || Date.now() - at < KEEP) continue;
       }
-      await rm(f, { force: true });
-      await rm(f + ".thumb", { force: true });
+      await rm2(f, { force: true });
+      await rm2(f + ".thumb", { force: true });
     }
   }
 };
@@ -1015,12 +1109,15 @@ var FILES_FOR = 8e3;
 var SEEN_FOR = 6e4;
 var QUIET = 25e3;
 var PEEK_GAP = 8e3;
+var ARCHIVE_RETRY = 6e4;
+var ARCHIVE_RETRY_SLOW = 30 * 6e4;
+var ARCHIVE_GIVE_UP = 7 * DAY;
 var MODE = { ask: "default", edit: "accept-edits", auto: "auto", full: "default" };
 var PRIORITY = ["urgent", "high", "normal", "low"];
 var offered = (name) => /^gemini\b/i.test(String(name));
 var INSTALL = process.platform === "win32" ? "irm https://antigravity.google/cli/install.ps1 | iex" : "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 var textOf = (e) => String(e?.message ?? e);
-var within = (p, root) => norm(p) === norm(root) || norm(p).startsWith(norm(root) + path6.sep);
+var within = (p, root) => norm(p) === norm(root) || norm(p).startsWith(norm(root) + path7.sep);
 var option = (o, key) => o.configOptions?.find((c) => c.id === key);
 var brief = (s2) => cut(s2.replace(/\s+/g, " ").trim(), 80);
 var Service = class _Service {
@@ -1047,6 +1144,12 @@ var Service = class _Service {
   /** 从终端同步会话时，上次读取的时间 */
   peeked = /* @__PURE__ */ new Map();
   looking = false;
+  /** 会话归档依次执行，避免归档和撤销交错 */
+  archiveJobs = Promise.resolve();
+  /** 下次重试会话归档的时间，排队或执行中为无穷大 */
+  archiveRetryAt = /* @__PURE__ */ new Map();
+  /** 后台正在退出，不再开始新的会话归档 */
+  closing = false;
   /** 最近在 agy 里用过的文件夹。读取要启动 agy，所以先记着 */
   seen;
   seenAt = 0;
@@ -1057,7 +1160,7 @@ var Service = class _Service {
     this.git = d.git ?? git_exports;
     this.pace = d.pace ?? 1;
     this.talks = d.talks ?? talks;
-    this.images = new Images(path6.join(d.dir, "images"));
+    this.images = new Images(path7.join(d.dir, "images"));
   }
   get store() {
     return this.d.store;
@@ -1066,7 +1169,7 @@ var Service = class _Service {
     this.d.log?.(m);
   }
   get treeRoot() {
-    return path6.join(this.d.dir, "worktrees");
+    return path7.join(this.d.dir, "worktrees");
   }
   /** 正在执行或正在处理的数量。不为零时后台不能退出 */
   get running() {
@@ -1081,6 +1184,9 @@ var Service = class _Service {
   }
   async dispose() {
     for (const x of [...this.posting.values(), ...this.filing.values()]) clearTimeout(x);
+    this.closing = true;
+    await this.talks.close?.().catch(() => {
+    });
     await Promise.all([...[...this.lives.values()].map((l) => l.link.close())]);
     await this.store.flush();
   }
@@ -1112,7 +1218,7 @@ var Service = class _Service {
   async loadProjects() {
     const { folders, hidden } = this.store;
     const outer = (await (this.d.outer ?? clientProjects)().catch(() => [])).map((p) => ({ ...p, outer: true }));
-    const all = [...folders.map((f) => ({ name: path6.basename(f) || f, roots: [f], outer: false })), ...outer];
+    const all = [...folders.map((f) => ({ name: path7.basename(f) || f, roots: [f], outer: false })), ...outer];
     const taken = /* @__PURE__ */ new Set();
     const list2 = all.filter(({ roots, outer: outer2 }) => {
       const key = norm(roots[0]);
@@ -1126,7 +1232,7 @@ var Service = class _Service {
         const id = p.roots[0];
         let git2 = false;
         const add = (dir2, branch) => {
-          if (!list3.some((w) => norm(w.path) === norm(dir2))) list3.push({ id: dir2, projectId: id, name: path6.basename(dir2) || dir2, branch, path: dir2 });
+          if (!list3.some((w) => norm(w.path) === norm(dir2))) list3.push({ id: dir2, projectId: id, name: path7.basename(dir2) || dir2, branch, path: dir2 });
         };
         for (const root of p.roots) {
           if (!await isDir(root)) continue;
@@ -1145,7 +1251,7 @@ var Service = class _Service {
             add(root, top2 && trees2.find((x) => norm(x.path) === norm(top2))?.branch || "");
           }
         }
-        return list3.length ? { project: { id, name: p.name, git: git2, dir: path6.basename(list3[0].path), path: list3[0].path }, list: list3 } : null;
+        return list3.length ? { project: { id, name: p.name, git: git2, dir: path7.basename(list3[0].path), path: list3[0].path }, list: list3 } : null;
       })
     );
     this.projects = found.flatMap((f) => f ? [f.project] : []);
@@ -1211,8 +1317,8 @@ var Service = class _Service {
   /** 把文件夹加到看板。已经有了就直接使用 */
   async addProject(dir2) {
     this.writable();
-    const full = path6.resolve(String(dir2 ?? ""));
-    if (!dir2 || !path6.isAbsolute(String(dir2)) || !await isDir(full)) throw new UserError("没有这个文件夹", "invalid_params");
+    const full = path7.resolve(String(dir2 ?? ""));
+    if (!dir2 || !path7.isAbsolute(String(dir2)) || !await isDir(full)) throw new UserError("没有这个文件夹", "invalid_params");
     const key = norm(full);
     const known = () => this.workspaces.find((w) => norm(w.path) === key)?.projectId;
     this.store.hidden = this.store.hidden.filter((h) => norm(h) !== key);
@@ -1250,7 +1356,7 @@ var Service = class _Service {
       this.seeing ??= this.lookSeen().finally(() => this.seeing = void 0);
       if (!this.seen) await this.seeing;
     }
-    const list2 = await Promise.all((this.seen ?? []).map(async ({ path: p, at }) => await isDir(p) ? { name: path6.basename(p) || p, path: p, git: await isRepo(p), at, added: this.added(p) || void 0 } : null));
+    const list2 = await Promise.all((this.seen ?? []).map(async ({ path: p, at }) => await isDir(p) ? { name: path7.basename(p) || p, path: p, git: await isRepo(p), at, added: this.added(p) || void 0 } : null));
     return list2.filter((x) => !!x).slice(0, 20);
   }
   async lookSeen() {
@@ -1268,12 +1374,12 @@ var Service = class _Service {
     const { sessions } = await link.call("session/list", {}, 15e3);
     const seen = /* @__PURE__ */ new Map();
     for (const s2 of sessions) {
-      const dir2 = s2.cwd && (String(s2.cwd).startsWith("file:") ? toPath(s2.cwd) : path6.resolve(String(s2.cwd).replace(/^\/(?=[a-z]:)/i, "")));
-      if (!dir2 || within(dir2, this.d.dir) || within(os4.homedir(), dir2)) continue;
+      const dir2 = s2.cwd && (String(s2.cwd).startsWith("file:") ? toPath(s2.cwd) : path7.resolve(String(s2.cwd).replace(/^\/(?=[a-z]:)/i, "")));
+      if (!dir2 || within(dir2, this.d.dir) || within(os5.homedir(), dir2)) continue;
       const key = [...seen.keys()].find((k) => norm(k) === norm(dir2)) ?? dir2;
       seen.set(key, Math.max(seen.get(key) ?? 0, Date.parse(s2.updatedAt) || 0));
     }
-    this.seen = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([path12, at]) => ({ path: path12, at }));
+    this.seen = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([path13, at]) => ({ path: path13, at }));
     this.seenAt = this.now();
   }
   meta() {
@@ -1566,7 +1672,7 @@ var Service = class _Service {
       if (mode === "new") {
         if (!this.projects.find((p) => p.id === w.projectId)?.git) throw new UserError("这个项目不是 Git 仓库，不能新建工作树");
         const name = code(t).toLowerCase();
-        tree = await this.git.addTree(w.path, path6.join(this.treeRoot, path6.basename(w.path) || "project", name), "agy/" + name).catch((e) => {
+        tree = await this.git.addTree(w.path, path7.join(this.treeRoot, path7.basename(w.path) || "project", name), "agy/" + name).catch((e) => {
           throw new UserError("新建工作树失败：" + textOf(e));
         });
       }
@@ -1967,7 +2073,7 @@ var Service = class _Service {
     const r = this.need(id).run;
     if (!r) throw new UserError("任务还没有执行过");
     const root = await this.git.top(r.path) ?? r.path;
-    const full = path6.resolve(root, String(file2));
+    const full = path7.resolve(root, String(file2));
     if (!within(full, root)) throw new UserError("文件不在项目里", "invalid_params");
     if (!await stat5(full).catch(() => null)) throw new UserError("文件已经不存在");
     return full;
@@ -2094,23 +2200,57 @@ var Service = class _Service {
     void this.syncTalkArchive(t, false);
     return { task: view };
   }
-  /** 按同步归档会话开关联动归档或取消归档 Antigravity 会话，异常仅记录日志不阻断任务状态流转 */
+  /** 按同步归档会话开关记下要归档或取消归档的会话并立即尝试一次，待办随任务保存，后台重启后继续 */
   async syncTalkArchive(t, archived) {
-    if (!this.store.settings.archiveChatWithTask) return;
-    const thread = t.run?.thread;
-    if (!thread) return;
-    const fn = archived ? this.talks.archive : this.talks.unarchive;
-    if (!fn) return;
-    try {
-      const synced = await fn.call(this.talks, thread);
-      if (synced) {
-        this.log(`已随任务 ${code(t)} 同步${archived ? "归档" : "取消归档"}会话：${thread}`);
-      } else {
-        this.log(`${archived ? "归档" : "恢复"}任务 ${code(t)} 时未检测到 Antigravity 会话服务凭据，跳过会话同步`);
+    if (!this.store.settings.archiveChatWithTask || !t.run?.thread) return;
+    t.run.archiving = { to: archived, since: this.now() };
+    this.store.put(t);
+    await this.queueTalkArchive(t.id, true);
+  }
+  /** 将任务的会话归档待办排入队列，first 表示首次尝试，失败时记录原因 */
+  queueTalkArchive(id, first2 = false) {
+    this.archiveRetryAt.set(id, Infinity);
+    this.archiveJobs = this.archiveJobs.then(() => this.applyTalkArchive(id, first2)).catch((e) => this.log("同步会话归档异常：" + textOf(e)));
+    return this.archiveJobs;
+  }
+  /** 执行任务当前的会话归档待办，失败时保留待办等待重试，完成或放弃后清除，后台退出时留到下次 */
+  async applyTalkArchive(id, first2) {
+    if (this.closing) return;
+    const t = this.store.tasks.get(id);
+    const thread = t?.run?.thread;
+    const want = t?.run?.archiving;
+    if (!t || !thread || !want) return void this.archiveRetryAt.delete(id);
+    const what = `任务 ${code(t)} 的会话 ${thread}`;
+    const verb = want.to ? "归档" : "取消归档";
+    const fn = want.to ? this.talks.archive : this.talks.unarchive;
+    let note2;
+    if (!this.store.settings.archiveChatWithTask) note2 = `「同步归档会话」已关闭，不再${verb}${what}`;
+    else if (want.to && [...this.store.tasks.values()].some((o) => o.id !== id && !o.archivedAt && o.run?.thread === thread))
+      note2 = `${what}仍被其他未归档任务使用，暂不归档`;
+    else
+      try {
+        note2 = await fn?.call(this.talks, thread) ? `已同步${verb}${what}` : `没有找到${what}或可用的会话服务，跳过${verb}`;
+      } catch (e) {
+        const waited = this.now() - want.since;
+        if (!(e instanceof NoHub) && waited < ARCHIVE_GIVE_UP) {
+          if (first2) this.log(`${what}暂时无法${verb}，稍后自动重试：${textOf(e)}`);
+          this.archiveRetryAt.set(id, this.now() + (waited < 36e5 ? ARCHIVE_RETRY : ARCHIVE_RETRY_SLOW));
+          return;
+        }
+        note2 = `放弃${verb}${what}：${textOf(e)}`;
       }
-    } catch (e) {
-      this.log(`随任务 ${code(t)} 同步${archived ? "归档" : "取消归档"}会话失败：${textOf(e)}`);
-    }
+    this.log(note2);
+    const cur = this.store.tasks.get(id);
+    if (cur?.run?.archiving !== want) return;
+    cur.run.archiving = void 0;
+    this.archiveRetryAt.delete(id);
+    this.store.put(cur);
+  }
+  /** 重试到期的会话归档待办，包括后台重启前遗留的 */
+  retryTalkArchives() {
+    if (this.store.readOnly) return;
+    for (const t of this.store.tasks.values())
+      if (t.run?.archiving && (this.archiveRetryAt.get(t.id) ?? 0) <= this.now()) void this.queueTalkArchive(t.id);
   }
   /** 删除单个任务并同步清理其独占关联会话，支持任意状态 */
   async delete(id) {
@@ -2198,6 +2338,7 @@ var Service = class _Service {
           clearTimeout(fileTimer);
           this.filing.delete(t.id);
         }
+        this.archiveRetryAt.delete(t.id);
         this.store.remove(t.id);
         deletedIds.push(t.id);
         removedImages.push(...this.imagesOf(t));
@@ -2445,7 +2586,7 @@ async function create(s2, p) {
   const named = want && !byPath ? findProjects(s2.projects, want) : [];
   const exact = named.filter((x) => x.name.toLowerCase() === want.toLowerCase());
   const pick = exact.length === 1 ? exact[0] : named.length === 1 ? named[0] : void 0;
-  if (want && !byPath && !named.length && path7.isAbsolute(want)) {
+  if (want && !byPath && !named.length && path8.isAbsolute(want)) {
     const { id } = await s2.addProject(want);
     return create(s2, { ...p, project: id });
   }
@@ -2487,15 +2628,15 @@ function list(s2, p) {
 
 // src/service/files.ts
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir as mkdir3, readdir as readdir3, readFile as readFile4, rename, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
-import os5 from "node:os";
-import path8 from "node:path";
-var dataDir = () => path8.resolve(process.env.AGY_TASKS_HOME || path8.join(os5.homedir(), ".agy-tasks"));
+import { mkdir as mkdir3, readdir as readdir3, readFile as readFile5, rename, rm as rm3, writeFile as writeFile2 } from "node:fs/promises";
+import os6 from "node:os";
+import path9 from "node:path";
+var dataDir = () => path9.resolve(process.env.AGY_TASKS_HOME || path9.join(os6.homedir(), ".agy-tasks"));
 var socketPath = (dir2) => {
-  const id = createHash("sha256").update(path8.resolve(dir2).toLowerCase()).digest("hex").slice(0, 16);
-  return process.platform === "win32" ? `\\\\.\\pipe\\agy-tasks-${id}` : path8.join(os5.tmpdir(), `agy-tasks-${id}.sock`);
+  const id = createHash("sha256").update(path9.resolve(dir2).toLowerCase()).digest("hex").slice(0, 16);
+  return process.platform === "win32" ? `\\\\.\\pipe\\agy-tasks-${id}` : path9.join(os6.tmpdir(), `agy-tasks-${id}.sock`);
 };
-var pause = (ms) => new Promise((r) => setTimeout(r, ms));
+var pause2 = (ms) => new Promise((r) => setTimeout(r, ms));
 async function writeAtomic(file2, text, mode) {
   const tmp = `${file2}.${process.pid}.tmp`;
   await writeFile2(tmp, text, { mode });
@@ -2504,17 +2645,17 @@ async function writeAtomic(file2, text, mode) {
       return await rename(tmp, file2);
     } catch (e) {
       if (i >= 8 || !["EPERM", "EACCES", "EBUSY"].includes(e.code ?? "")) {
-        await rm2(tmp, { force: true });
+        await rm3(tmp, { force: true });
         throw e;
       }
-      await pause(20 << i);
+      await pause2(20 << i);
     }
 }
 function fileKV(dir2) {
-  const file2 = (key) => path8.join(dir2, key.replace(/:/g, "~") + ".json");
+  const file2 = (key) => path9.join(dir2, key.replace(/:/g, "~") + ".json");
   return {
     async get(key) {
-      const text = await readFile4(file2(key), "utf8").catch((e) => {
+      const text = await readFile5(file2(key), "utf8").catch((e) => {
         if (e.code === "ENOENT") return null;
         throw e;
       });
@@ -2524,13 +2665,13 @@ function fileKV(dir2) {
       await mkdir3(dir2, { recursive: true });
       await writeAtomic(file2(key), JSON.stringify(value));
     },
-    delete: (key) => rm2(file2(key), { force: true }),
+    delete: (key) => rm3(file2(key), { force: true }),
     keys: async () => (await readdir3(dir2).catch(() => [])).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5).replace(/~/g, ":"))
   };
 }
 async function secret(dir2) {
-  const file2 = path8.join(dir2, "token");
-  const read = () => readFile4(file2, "utf8").then((s2) => s2.trim(), () => "");
+  const file2 = path9.join(dir2, "token");
+  const read = () => readFile5(file2, "utf8").then((s2) => s2.trim(), () => "");
   const old = await read();
   if (old) return old;
   await mkdir3(dir2, { recursive: true });
@@ -2539,7 +2680,7 @@ async function secret(dir2) {
   for (let i = 0; i < 20; i++) {
     const s2 = await read();
     if (s2.length === 48) return s2;
-    await pause(25);
+    await pause2(25);
   }
   throw new Error("无法读取任务看板的数据目录");
 }
@@ -2573,8 +2714,8 @@ function compareVersions(a, b) {
   }
   return 0;
 }
-function isNewerVersion(remote, current) {
-  return compareVersions(remote, current) > 0;
+function isNewerVersion(remote, current2) {
+  return compareVersions(remote, current2) > 0;
 }
 function isTrustedReleaseUrl(rawUrl, repo) {
   try {
@@ -2615,9 +2756,9 @@ function summarizeReleaseNotes(notes, maxLines = 4, maxChars = 220) {
 import { execFile as execFile5 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { existsSync } from "node:fs";
-import { access as access2, cp, mkdir as mkdir5, readdir as readdir4, readFile as readFile5, rm as rm3 } from "node:fs/promises";
-import os6 from "node:os";
-import path10 from "node:path";
+import { access as access2, cp, mkdir as mkdir5, readdir as readdir4, readFile as readFile6, rm as rm4 } from "node:fs/promises";
+import os7 from "node:os";
+import path11 from "node:path";
 
 // src/service/http.ts
 import { execFile as execFile4 } from "node:child_process";
@@ -2916,7 +3057,7 @@ function createProxyAwareFetch(logOrOpts) {
 
 // src/service/zip.ts
 import { mkdir as mkdir4, writeFile as writeFile3 } from "node:fs/promises";
-import path9 from "node:path";
+import path10 from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 var CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -2944,10 +3085,10 @@ function safeEntryPath(destDir, entryName) {
   if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) {
     throw new Error(`安装包包含非法绝对路径：${entryName}`);
   }
-  const resolvedRoot = path9.resolve(destDir);
-  const resolvedTarget = path9.resolve(resolvedRoot, normalized);
-  const rel = path9.relative(resolvedRoot, resolvedTarget);
-  if (!rel || rel.startsWith("..") || path9.isAbsolute(rel)) {
+  const resolvedRoot = path10.resolve(destDir);
+  const resolvedTarget = path10.resolve(resolvedRoot, normalized);
+  const rel = path10.relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel.startsWith("..") || path10.isAbsolute(rel)) {
     throw new Error(`安装包包含越界路径：${entryName}`);
   }
   return resolvedTarget;
@@ -3000,7 +3141,7 @@ async function extractZip(archive, destDir) {
   const extracted = [];
   for (const entry of entries) {
     const target = safeEntryPath(destDir, entry.name);
-    await mkdir4(path9.dirname(target), { recursive: true });
+    await mkdir4(path10.dirname(target), { recursive: true });
     await writeFile3(target, entry.data);
     extracted.push(entry.name);
   }
@@ -3016,7 +3157,7 @@ function findAgyExecutable() {
   const explicit = process.env.AGY_TASKS_AGY?.trim();
   if (explicit && existsSync(explicit)) return explicit;
   if (process.platform === "win32") {
-    const localBin = path10.join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe");
+    const localBin = path11.join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe");
     if (existsSync(localBin)) return localBin;
   }
   return "agy";
@@ -3044,7 +3185,7 @@ async function exists2(file2) {
   }
 }
 async function listRelativeFiles(rootDir, base = "") {
-  const full = path10.join(rootDir, base);
+  const full = path11.join(rootDir, base);
   if (!await exists2(full)) return [];
   const items = await readdir4(full, { withFileTypes: true });
   const out = [];
@@ -3062,14 +3203,14 @@ async function syncPluginDirectory(sourceDir, targetDir) {
   const existingFiles = await listRelativeFiles(targetDir);
   for (const rel of existingFiles) {
     if (!keepSet.has(rel)) {
-      await rm3(path10.join(targetDir, rel), { force: true });
+      await rm4(path11.join(targetDir, rel), { force: true });
     }
   }
   const ordered = [...nextFiles].sort((a, b) => Number(a === "mcp_config.json") - Number(b === "mcp_config.json"));
   for (const rel of ordered) {
-    const dest = path10.join(targetDir, rel);
-    await mkdir5(path10.dirname(dest), { recursive: true });
-    await cp(path10.join(sourceDir, rel), dest, { force: true });
+    const dest = path11.join(targetDir, rel);
+    await mkdir5(path11.dirname(dest), { recursive: true });
+    await cp(path11.join(sourceDir, rel), dest, { force: true });
   }
 }
 function describeErrorDetail(err) {
@@ -3089,8 +3230,8 @@ function classifyError(err, fallbackTitle) {
   return { title: fallbackTitle, message: String(e?.message ?? err ?? "").trim() || "请稍后重试。" };
 }
 function defaultInstallDir() {
-  const geminiRoot = process.env.AGY_TASKS_GEMINI || path10.join(os6.homedir(), ".gemini");
-  return path10.join(geminiRoot, "config", "plugins", "agy-tasks");
+  const geminiRoot = process.env.AGY_TASKS_GEMINI || path11.join(os7.homedir(), ".gemini");
+  return path11.join(geminiRoot, "config", "plugins", "agy-tasks");
 }
 var Updater = class {
   deps;
@@ -3109,7 +3250,7 @@ var Updater = class {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
     this.fetchImpl = deps.fetchImpl ?? createProxyAwareFetch(deps.log);
-    this.updatesDir = path10.join(deps.dataDir, "updates");
+    this.updatesDir = path11.join(deps.dataDir, "updates");
     this.installDir = deps.installDir ?? defaultInstallDir();
     this.runPluginCli = deps.runPluginCli ?? defaultRunPluginCli;
     this.state = {
@@ -3287,8 +3428,8 @@ var Updater = class {
       return this.status();
     }
     const stamp = this.now();
-    const stageDir = path10.join(this.updatesDir, `stage-${release.version}-${stamp}`);
-    const backupDir = path10.join(this.updatesDir, `backup-${stamp}`);
+    const stageDir = path11.join(this.updatesDir, `stage-${release.version}-${stamp}`);
+    const backupDir = path11.join(this.updatesDir, `backup-${stamp}`);
     let backedUp = false;
     this.deps.log(`开始下载并热更新 Agy Tasks：v${release.version}`);
     this.reportProgress("downloading", 5, release);
@@ -3301,13 +3442,13 @@ var Updater = class {
       }
       this.reportProgress("verifying", 80, release);
       this.reportProgress("installing", 85, release);
-      await rm3(stageDir, { recursive: true, force: true });
+      await rm4(stageDir, { recursive: true, force: true });
       await extractZip(archive, stageDir);
       await this.validateExtractedPlugin(stageDir, release.version);
-      const alreadyInstalled = await exists2(path10.join(this.installDir, "plugin.json"));
+      const alreadyInstalled = await exists2(path11.join(this.installDir, "plugin.json"));
       if (alreadyInstalled) {
-        await rm3(backupDir, { recursive: true, force: true });
-        await mkdir5(path10.dirname(backupDir), { recursive: true });
+        await rm4(backupDir, { recursive: true, force: true });
+        await mkdir5(path11.dirname(backupDir), { recursive: true });
         await cp(this.installDir, backupDir, { recursive: true });
         backedUp = true;
         this.reportProgress("installing", 92, release);
@@ -3319,9 +3460,9 @@ var Updater = class {
           await syncPluginDirectory(stageDir, this.installDir);
         }
       }
-      await rm3(stageDir, { recursive: true, force: true }).catch(() => {
+      await rm4(stageDir, { recursive: true, force: true }).catch(() => {
       });
-      await rm3(backupDir, { recursive: true, force: true }).catch(() => {
+      await rm4(backupDir, { recursive: true, force: true }).catch(() => {
       });
       const running = this.deps.runningCount();
       this.deps.log(`Agy Tasks 已成功热更新至 v${release.version}（当前运行任务数：${running}）`);
@@ -3338,11 +3479,11 @@ var Updater = class {
       });
       return this.status();
     } catch (err) {
-      await rm3(stageDir, { recursive: true, force: true }).catch(() => {
+      await rm4(stageDir, { recursive: true, force: true }).catch(() => {
       });
       if (backedUp && await exists2(backupDir)) {
         await syncPluginDirectory(backupDir, this.installDir).catch((re) => this.deps.log(`回滚原插件目录失败：${re.message}`));
-        await rm3(backupDir, { recursive: true, force: true }).catch(() => {
+        await rm4(backupDir, { recursive: true, force: true }).catch(() => {
         });
       }
       const classified = classifyError(err, "更新安装失败");
@@ -3374,11 +3515,11 @@ var Updater = class {
   /** 校验解压后的插件目录完整性与版本号一致性 */
   async validateExtractedPlugin(dir2, expectedVersion) {
     for (const rel of REQUIRED_FILES) {
-      if (!await exists2(path10.join(dir2, rel))) {
+      if (!await exists2(path11.join(dir2, rel))) {
         throw new Error(`安装包内容不完整，缺少 ${rel}`);
       }
     }
-    const manifest = JSON.parse(await readFile5(path10.join(dir2, "plugin.json"), "utf8"));
+    const manifest = JSON.parse(await readFile6(path11.join(dir2, "plugin.json"), "utf8"));
     if (manifest.name !== "agy-tasks") throw new Error("安装包插件名称不匹配");
     if (normalizeVersion(manifest.version ?? "") !== normalizeVersion(expectedVersion)) {
       throw new Error(`安装包内版本号（${manifest.version ?? "未知"}）与目标版本（${expectedVersion}）不一致`);
@@ -3527,8 +3668,8 @@ var Updater = class {
 
 // src/service/web.ts
 import { createHmac, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
-import { readFile as readFile6 } from "node:fs/promises";
-import { createServer } from "node:http";
+import { readFile as readFile7 } from "node:fs/promises";
+import { createServer as createServer2 } from "node:http";
 var PORT = Number(process.env.AGY_TASKS_PORT) || 4717;
 var TRIES = 10;
 var TICKET_FOR = 2 * 6e4;
@@ -3571,7 +3712,7 @@ var Web = class {
   }
   async listen() {
     for (let i = 0; ; i++) {
-      const s2 = createServer((q, r) => void this.serve(q, r).catch((e) => (this.o.log("网页请求失败：" + e.message), r.headersSent ? r.end() : r.writeHead(500).end())));
+      const s2 = createServer2((q, r) => void this.serve(q, r).catch((e) => (this.o.log("网页请求失败：" + e.message), r.headersSent ? r.end() : r.writeHead(500).end())));
       const error = await new Promise((ok) => s2.once("error", ok).listen(PORT + i, "127.0.0.1", () => ok(null)));
       if (!error) {
         this.port = PORT + i;
@@ -3605,7 +3746,7 @@ var Web = class {
       if (!this.same(cookie)) return void r.writeHead(403).end(note("请在 agy 里运行 /agy-tasks 打开任务看板。"));
       this.usedAt = Date.now();
       r.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-      return void r.writeHead(200).end(await readFile6(this.o.page));
+      return void r.writeHead(200).end(await readFile7(this.o.page));
     }
     if (q.method !== "POST" || url.pathname !== "/call") return void r.writeHead(404).end();
     if (q.headers.origin !== `http://${host}` || !String(q.headers["content-type"]).startsWith("application/json") || !this.same(cookie)) return void r.writeHead(403).end();
@@ -3652,21 +3793,21 @@ function lines(s2, fn) {
 }
 
 // src/service/daemon.ts
-var IDLE = 3e4;
+var IDLE2 = 3e4;
 var WEB_IDLE = 15e4;
 var args = process.argv.slice(2);
 var stay = args.includes("--stay");
 var dir = args.find((a) => !a.startsWith("--")) || dataDir();
-var logFile = path11.join(dir, "daemon.log");
+var logFile = path12.join(dir, "daemon.log");
 var log = (m) => void appendFile(logFile, `${(/* @__PURE__ */ new Date()).toISOString()} ${m.replace(/\s+/g, " ").slice(0, 500)}
 `).catch(() => {
 });
 process.on("uncaughtException", (e) => log("异常：" + (e.stack ?? e.message)));
 process.on("unhandledRejection", (e) => log("异常：" + (e?.stack ?? String(e))));
 await mkdir6(dir, { recursive: true });
-if ((await stat6(logFile).catch(() => null))?.size > 1 << 20) await rm4(logFile, { force: true });
+if ((await stat6(logFile).catch(() => null))?.size > 1 << 20) await rm5(logFile, { force: true });
 var token = Buffer.from(await secret(dir));
-var kv = fileKV(path11.join(dir, "data"));
+var kv = fileKV(path12.join(dir, "data"));
 var feed = new Feed();
 var store = new Store(kv, log);
 var s = new Service({ store, connect, dir, log, post: (event, payload) => feed.push(event, payload) });
@@ -3688,7 +3829,7 @@ var sockets = /* @__PURE__ */ new Set();
 var polled = 0;
 var web = new Web({
   key: token.toString(),
-  page: path11.join(path11.dirname(process.argv[1]), "board.html"),
+  page: path12.join(path12.dirname(process.argv[1]), "board.html"),
   log,
   call: async (method, params) => {
     if (method === "events") polled = Date.now();
@@ -3713,7 +3854,7 @@ var quit = async () => {
   process.exit(0);
 };
 var ready = Promise.resolve();
-var server = createServer2((socket) => {
+var server = createServer3((socket) => {
   let known = false;
   const send = (o) => void (!socket.destroyed && socket.write(JSON.stringify(o) + "\n"));
   socket.on("error", () => {
@@ -3756,7 +3897,7 @@ if (process.platform !== "win32") {
   const { connect: dial } = await import("node:net");
   const live = await new Promise((ok) => dial(address).on("connect", () => ok(true)).on("error", () => ok(false)));
   if (live) process.exit(0);
-  await rm4(address, { force: true });
+  await rm5(address, { force: true });
 }
 server.listen(address, () => {
   log(`启动 ${"1.3.0"}，进程 ${process.pid}`);
@@ -3777,6 +3918,7 @@ var tick = 0;
 setInterval(() => {
   tick++;
   if (Date.now() - polled < 15e3 || sockets.size && tick % 8 === 0) void s.look();
+  if (tick % 5 === 0) void ready.then(() => s.retryTalkArchives()).catch((e) => log("后台重试会话归档异常：" + e.message));
   if (tick % 75 === 0) {
     void ready.then(() => updater.maybeAutoCheck()).catch((e) => log("定时检测更新异常：" + e.message));
   }
@@ -3789,5 +3931,5 @@ setInterval(() => {
     if (tick % 15 === 0) feed.push("notice", `任务没有保存成功：${store.lastError}`);
   }
   if (stay || sockets.size || s.running || Date.now() - web.usedAt < WEB_IDLE) idleAt = Date.now();
-  else if (Date.now() - idleAt > IDLE) void quit();
+  else if (Date.now() - idleAt > IDLE2) void quit();
 }, 4e3);

@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { cleanEnv, locate } from './acp.ts'
+import { archiveByHub, stopHub } from './hub.ts'
 
 export interface Talks {
   /** 最近一次写入的时间，以及是否可能被某个进程打开着。会话不存在时为空 */
@@ -12,18 +13,21 @@ export interface Talks {
   busy(id: string): Promise<boolean>
   /** 在新的终端窗口里继续会话 */
   show(id: string, cwd: string): Promise<void>
-  /** 调用 Antigravity ConversationService 归档指定会话，环境未提供服务地址时返回 false */
+  /** 归档指定会话，会话不存在或没有可用的会话服务时返回 false */
   archive?(id: string): Promise<boolean>
-  /** 调用 Antigravity ConversationService 取消归档指定会话，环境未提供服务地址时返回 false */
+  /** 取消归档指定会话，会话不存在或没有可用的会话服务时返回 false */
   unarchive?(id: string): Promise<boolean>
   /** 优先通过 agy CLI 清理本地会话，并兼容调用 Antigravity ConversationService 删除指定会话 */
   delete?(id: string): Promise<boolean>
+  /** 关闭为归档会话启动的服务 */
+  close?(): Promise<void>
 }
 
 const NOT_FOUND = /not[_\s-]*found|no such|does not exist/i
 
-/** 通过 Antigravity ConversationService 更新会话的归档标记 */
+/** 更新会话的归档标记：命令行会话由看板启动的服务处理，其他会话仅在环境提供客户端服务地址时处理 */
 async function setConversationArchived(id: string, archived: boolean): Promise<boolean> {
+  if (await stat(file(id)).catch(() => null)) return archiveByHub(geminiDir(), id, archived)
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim()
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim()
   if (!addr || !csrf) return false
@@ -37,6 +41,7 @@ async function setConversationArchived(id: string, archived: boolean): Promise<b
     body: JSON.stringify({ conversationId: id, annotations: { archived } }),
     signal: AbortSignal.timeout(1e4)
   })
+  if (res.status === 404) return false
   if (!res.ok) {
     const body = (await res.text().catch(() => '')).trim().slice(0, 200)
     throw new Error(`HTTP ${res.status}${body ? `：${body}` : ''}`)
@@ -149,5 +154,6 @@ export const talks: Talks = {
   },
   archive: (id) => setConversationArchived(id, true),
   unarchive: (id) => setConversationArchived(id, false),
-  delete: (id) => deleteConversation(id)
+  delete: (id) => deleteConversation(id),
+  close: stopHub
 }

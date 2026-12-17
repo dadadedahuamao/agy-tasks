@@ -13,6 +13,7 @@ import * as gitApi from './git.ts'
 import { Images } from './images.ts'
 import { addActivity, type Asked, askText, cut, describe, explain, headline, pushFeed, relative, replay, said, SIGN_IN, signedOut, STOPS, Talk, toRequest } from './items.ts'
 import { normalizeTaskDefaults, type Store } from './store.ts'
+import { NoHub } from './hub.ts'
 import { talks, type Talks } from './talks.ts'
 import { asksQuestion, DONE_MARK, splitMark } from './text.ts'
 
@@ -75,6 +76,10 @@ const SEEN_FOR = 6e4
 const QUIET = 25e3
 /** 两次读取同一个会话的最短间隔 */
 const PEEK_GAP = 8e3
+/** 会话归档失败后的重试间隔：第一小时内每分钟一次，之后每半小时一次，七天后放弃 */
+const ARCHIVE_RETRY = 6e4
+const ARCHIVE_RETRY_SLOW = 30 * 6e4
+const ARCHIVE_GIVE_UP = 7 * DAY
 /** 四种权限对应 agy 的模式。完全放行还要在启动时指定 */
 const MODE: Record<Access, string> = { ask: 'default', edit: 'accept-edits', auto: 'auto', full: 'default' }
 const PRIORITY = ['urgent', 'high', 'normal', 'low']
@@ -111,6 +116,12 @@ export class Service {
   /** 从终端同步会话时，上次读取的时间 */
   private peeked = new Map<string, number>()
   private looking = false
+  /** 会话归档依次执行，避免归档和撤销交错 */
+  private archiveJobs: Promise<void> = Promise.resolve()
+  /** 下次重试会话归档的时间，排队或执行中为无穷大 */
+  private archiveRetryAt = new Map<string, number>()
+  /** 后台正在退出，不再开始新的会话归档 */
+  private closing = false
   /** 最近在 agy 里用过的文件夹。读取要启动 agy，所以先记着 */
   private seen?: { path: string; at: number }[]
   private seenAt = 0
@@ -147,6 +158,8 @@ export class Service {
   }
   async dispose() {
     for (const x of [...this.posting.values(), ...this.filing.values()]) clearTimeout(x)
+    this.closing = true
+    await this.talks.close?.().catch(() => {})
     await Promise.all([...[...this.lives.values()].map((l) => l.link.close())])
     await this.store.flush()
   }
@@ -1186,23 +1199,58 @@ export class Service {
     void this.syncTalkArchive(t, false)
     return { task: view }
   }
-  /** 按同步归档会话开关联动归档或取消归档 Antigravity 会话，异常仅记录日志不阻断任务状态流转 */
+  /** 按同步归档会话开关记下要归档或取消归档的会话并立即尝试一次，待办随任务保存，后台重启后继续 */
   private async syncTalkArchive(t: Task, archived: boolean) {
-    if (!this.store.settings.archiveChatWithTask) return
-    const thread = t.run?.thread
-    if (!thread) return
-    const fn = archived ? this.talks.archive : this.talks.unarchive
-    if (!fn) return
-    try {
-      const synced = await fn.call(this.talks, thread)
-      if (synced) {
-        this.log(`已随任务 ${code(t)} 同步${archived ? '归档' : '取消归档'}会话：${thread}`)
-      } else {
-        this.log(`${archived ? '归档' : '恢复'}任务 ${code(t)} 时未检测到 Antigravity 会话服务凭据，跳过会话同步`)
+    if (!this.store.settings.archiveChatWithTask || !t.run?.thread) return
+    t.run.archiving = { to: archived, since: this.now() }
+    this.store.put(t)
+    await this.queueTalkArchive(t.id, true)
+  }
+  /** 将任务的会话归档待办排入队列，first 表示首次尝试，失败时记录原因 */
+  private queueTalkArchive(id: string, first = false) {
+    this.archiveRetryAt.set(id, Infinity)
+    this.archiveJobs = this.archiveJobs.then(() => this.applyTalkArchive(id, first)).catch((e) => this.log('同步会话归档异常：' + textOf(e)))
+    return this.archiveJobs
+  }
+  /** 执行任务当前的会话归档待办，失败时保留待办等待重试，完成或放弃后清除，后台退出时留到下次 */
+  private async applyTalkArchive(id: string, first: boolean) {
+    if (this.closing) return
+    const t = this.store.tasks.get(id)
+    const thread = t?.run?.thread
+    const want = t?.run?.archiving
+    if (!t || !thread || !want) return void this.archiveRetryAt.delete(id)
+    const what = `任务 ${code(t)} 的会话 ${thread}`
+    const verb = want.to ? '归档' : '取消归档'
+    const fn = want.to ? this.talks.archive : this.talks.unarchive
+    let note: string
+    if (!this.store.settings.archiveChatWithTask) note = `「同步归档会话」已关闭，不再${verb}${what}`
+    else if (want.to && [...this.store.tasks.values()].some((o) => o.id !== id && !o.archivedAt && o.run?.thread === thread))
+      note = `${what}仍被其他未归档任务使用，暂不归档`
+    else
+      try {
+        note = (await fn?.call(this.talks, thread)) ? `已同步${verb}${what}` : `没有找到${what}或可用的会话服务，跳过${verb}`
+      } catch (e) {
+        const waited = this.now() - want.since
+        if (!(e instanceof NoHub) && waited < ARCHIVE_GIVE_UP) {
+          if (first) this.log(`${what}暂时无法${verb}，稍后自动重试：${textOf(e)}`)
+          this.archiveRetryAt.set(id, this.now() + (waited < 36e5 ? ARCHIVE_RETRY : ARCHIVE_RETRY_SLOW))
+          return
+        }
+        note = `放弃${verb}${what}：${textOf(e)}`
       }
-    } catch (e) {
-      this.log(`随任务 ${code(t)} 同步${archived ? '归档' : '取消归档'}会话失败：${textOf(e)}`)
-    }
+    this.log(note)
+    // 执行期间可能已经撤销或再次归档，只清除本次处理的待办
+    const cur = this.store.tasks.get(id)
+    if (cur?.run?.archiving !== want) return
+    cur.run.archiving = undefined
+    this.archiveRetryAt.delete(id)
+    this.store.put(cur)
+  }
+  /** 重试到期的会话归档待办，包括后台重启前遗留的 */
+  retryTalkArchives() {
+    if (this.store.readOnly) return
+    for (const t of this.store.tasks.values())
+      if (t.run?.archiving && (this.archiveRetryAt.get(t.id) ?? 0) <= this.now()) void this.queueTalkArchive(t.id)
   }
   /** 删除单个任务并同步清理其独占关联会话，支持任意状态 */
   async delete(id: string): Promise<DeleteResult> {
@@ -1296,6 +1344,7 @@ export class Service {
           clearTimeout(fileTimer)
           this.filing.delete(t.id)
         }
+        this.archiveRetryAt.delete(t.id)
         this.store.remove(t.id)
         deletedIds.push(t.id)
         removedImages.push(...this.imagesOf(t))

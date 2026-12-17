@@ -52,6 +52,8 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
   const files = new Map<string, { at: number; open: boolean }>()
   /** 会话归档与取消归档记录 */
   const archivedOps: [string, string][] = []
+  /** 设置后会话归档与取消归档都会失败 */
+  const archiveFail: { error?: Error } = {}
   /** 会话删除调用记录 */
   const deletedOps: string[] = []
   const talkDelete = {
@@ -69,10 +71,12 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
     show: async (id, cwd) => void links.push(`${id} ${cwd}`),
     archive: async (id) => {
       archivedOps.push(['archive', id])
+      if (archiveFail.error) throw archiveFail.error
       return true
     },
     unarchive: async (id) => {
       archivedOps.push(['unarchive', id])
+      if (archiveFail.error) throw archiveFail.error
       return true
     },
     ...(o.deleteTalk === null
@@ -100,5 +104,5 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
     return task(r.task.id)
   }
   const sent = (m: string) => world.log.filter((x: any[]) => x[0] === m).map((x: any[]) => x[1])
-  return { s, store, kv, dir, world, clock, posts, links, files, archivedOps, deletedOps, talkDelete, input, task, go, sent }
+  return { s, store, kv, dir, world, clock, posts, links, files, archivedOps, archiveFail, deletedOps, talkDelete, input, task, go, sent }
 }

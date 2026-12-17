@@ -144,6 +144,7 @@ setInterval(() => {
   tick++
   // 有人看着看板时勤一些，否则只偶尔核对
   if (Date.now() - polled < 15e3 || (sockets.size && tick % 8 === 0)) void s.look()
+  if (tick % 5 === 0) void ready.then(() => s.retryTalkArchives()).catch((e) => log('后台重试会话归档异常：' + (e as Error).message))
   if (tick % 75 === 0) {
     void ready.then(() => updater.maybeAutoCheck()).catch((e) => log('定时检测更新异常：' + (e as Error).message))
   }

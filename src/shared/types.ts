@@ -60,6 +60,8 @@ export interface Run {
   stamp?: number
   /** 停止时 agy 还没有看到的补充要求，下次继续时一并发送 */
   unsent?: string[]
+  /** 尚未完成的会话归档（true）或取消归档（false），失败时由后台重试 */
+  archiving?: { to: boolean; since: number }
 }
 
 export interface Task {

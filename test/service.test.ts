@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { NoHub } from '../src/service/hub.ts'
 import { DAY } from '../src/shared/util.ts'
 import { git, memory, repo, setup, until, wait } from './helpers.ts'
 
@@ -678,4 +679,67 @@ test('支持按已有 sessionId 绑定建单，不发送新消息且防重复绑
     () => api('tool.create', { title: '重复绑定', project: dir, sessionId: 'conv-existing' }),
     /已关联到任务/
   )
+})
+
+test('会话归档失败时保留待办，后台重启后继续重试，撤销后以最后一次为准', async () => {
+  const a = await setup()
+  const t = await a.go('x')
+  await until(() => t.status === 'pending')
+  const thread = t.run!.thread!
+  a.s.accept(t.id)
+  a.archiveFail.error = new Error('服务没有启动成功')
+  a.s.archive(t.id)
+  await until(() => a.archivedOps.length === 1)
+  await wait()
+  assert.equal(a.task(t.id).run!.archiving?.to, true)
+  a.s.retryTalkArchives()
+  await wait()
+  assert.equal(a.archivedOps.length, 1, '未到重试时间不重复执行')
+  a.clock.t += 61e3
+  a.s.retryTalkArchives()
+  await until(() => a.archivedOps.length === 2)
+  await a.s.dispose()
+
+  const b = await setup({ kv: a.kv, dir: a.dir, world: a.world, now: a.clock.t })
+  assert.equal(b.task(t.id).run!.archiving?.to, true, '待办随任务保存')
+  b.s.retryTalkArchives()
+  await until(() => !b.task(t.id).run!.archiving)
+  assert.deepEqual(b.archivedOps, [['archive', thread]])
+
+  b.s.restore(t.id)
+  await until(() => b.archivedOps.length === 2)
+  b.archiveFail.error = new Error('服务没有启动成功')
+  const { undo } = b.s.archive(t.id)
+  await until(() => b.archivedOps.length === 3)
+  b.archiveFail.error = undefined
+  b.s.undo(undo)
+  await until(() => b.archivedOps.length === 4 && !b.task(t.id).run!.archiving)
+  assert.equal(b.archivedOps.at(-1)![0], 'unarchive')
+})
+
+test('agy 不支持会话服务或超过七天时放弃归档，共用会话等最后一个任务归档', async () => {
+  const { s, go, task, clock, archivedOps, archiveFail } = await setup()
+  const [t, u] = [await go('x'), await go('y')]
+  await until(() => t.status === 'pending' && u.status === 'pending')
+  s.accept(t.id)
+  s.accept(u.id)
+  archiveFail.error = new NoHub('当前 agy 版本不支持会话归档')
+  s.archive(t.id)
+  await until(() => archivedOps.length === 1 && !task(t.id).run!.archiving)
+  archiveFail.error = new Error('HTTP 500')
+  s.restore(t.id)
+  await until(() => archivedOps.length === 2)
+  await wait()
+  clock.t += 8 * DAY
+  s.retryTalkArchives()
+  await until(() => archivedOps.length === 3 && !task(t.id).run!.archiving)
+
+  archiveFail.error = undefined
+  archivedOps.length = 0
+  task(u.id).run!.thread = task(t.id).run!.thread
+  s.archive(t.id)
+  await until(() => !task(t.id).run!.archiving)
+  assert.deepEqual(archivedOps, [])
+  s.archive(u.id)
+  await until(() => archivedOps.length === 1)
 })
