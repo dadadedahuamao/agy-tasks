@@ -139,7 +139,7 @@ var connect = async (cwd, full) => {
     })
   };
   try {
-    await link.call("initialize", { protocolVersion: 1, clientInfo: { name: "agy-tasks", title: "Agy Tasks", version: "1.1.1" }, clientCapabilities: { elicitation: { form: {} } } }, 3e4);
+    await link.call("initialize", { protocolVersion: 1, clientInfo: { name: "agy-tasks", title: "Agy Tasks", version: "1.2.0" }, clientCapabilities: { elicitation: { form: {} } } }, 3e4);
   } catch (e) {
     void link.close();
     throw e;
@@ -969,7 +969,7 @@ var textOf = (e) => String(e?.message ?? e);
 var within = (p, root) => norm(p) === norm(root) || norm(p).startsWith(norm(root) + path6.sep);
 var option = (o, key) => o.configOptions?.find((c) => c.id === key);
 var brief = (s2) => cut(s2.replace(/\s+/g, " ").trim(), 80);
-var Service = class {
+var Service = class _Service {
   projects = [];
   workspaces = [];
   agy = { ready: true, models: [] };
@@ -1281,6 +1281,51 @@ var Service = class {
   checks(list2) {
     return (list2 ?? []).map((a) => ({ text: String(a?.text ?? "").trim().slice(0, 300), done: !!a?.done, images: this.pics(a?.images, 4) })).filter((a) => a.text || a.images).slice(0, 30).map((a) => ({ ...a, text: a.text || "与图片一致" }));
   }
+  /** 从会话编号或 conversation:// 链接中提取纯 agy 会话编号 */
+  static normalizeSessionId(raw) {
+    const text = raw.trim();
+    if (!text) return "";
+    return text.replace(/^conversation:\/\//i, "").trim();
+  }
+  /** 将新建任务直接绑定到已有 agy 会话，仅只读探查与追踪而不发送新消息 */
+  async attachExistingSession(t, w, sessionId, stamp) {
+    const now = this.now();
+    const busy = await this.talks.busy(sessionId).catch(() => false);
+    const going = busy || stamp.open && now - stamp.at < QUIET * this.pace;
+    const run3 = {
+      branch: w.branch,
+      path: w.path,
+      thread: sessionId,
+      outside: going ? true : void 0,
+      stamp: stamp.at,
+      startedAt: now,
+      reported: true,
+      now: going ? "已有会话正在处理" : "已关联已有会话",
+      calls: [],
+      feed: [],
+      files: [],
+      messages: []
+    };
+    run3.base = await this.git.head(w.path);
+    pushFeed(run3, { at: now, kind: "start", text: "关联已有 agy 会话", detail: run3.branch || run3.path });
+    Object.assign(t, { status: "running", reason: void 0, doneAt: void 0, run: run3 });
+    if (going) {
+      this.touch(t);
+    } else {
+      const talk = await this.read(run3).catch(() => void 0);
+      if (talk) {
+        run3.said = talk.users.map(brief);
+        run3.messages = talk.messages;
+        this.settle(t, { last: talk.last });
+      } else {
+        this.pend(t, "review", "已关联已有会话，请检查当前结果。", { kind: "done", text: "已关联已有会话" });
+      }
+    }
+    void this.collect(t);
+    this.log(`已将任务 ${code(t)} 绑定到已有 agy 会话：${sessionId}（状态：${t.status}${t.reason ? `/${t.reason}` : ""}）`);
+    return this.view(t);
+  }
+  /** 创建或更新任务；创建时传入 sessionId 可直接绑定已有 agy 会话而不启动新会话 */
   async save(v) {
     this.writable();
     const title = String(v.title ?? "").trim().slice(0, 120);
@@ -1306,10 +1351,26 @@ var Service = class {
     const place = w ? { projectId: w.projectId, projectName: this.projects.find((p) => p.id === w.projectId)?.name ?? w.name, workspaceId: w.id, branch: w.branch, path: w.path } : {};
     const extra = { ...common, ...place, worktree: !!v.worktree };
     if (old) return { task: this.view(this.touch(Object.assign(old, extra))) };
+    const rawSessionId = typeof v.sessionId === "string" ? v.sessionId.trim() : "";
+    let attached;
+    if (rawSessionId) {
+      const sessionId = _Service.normalizeSessionId(rawSessionId);
+      if (!sessionId) throw new UserError("请提供有效的 agy 会话编号", "invalid_params");
+      const conflict = [...this.store.tasks.values()].find(
+        (x) => !x.archivedAt && (x.status === "running" || x.status === "pending") && x.run?.thread === sessionId
+      );
+      if (conflict) throw new UserError(`该会话已关联到任务 ${code(conflict)}`, "conflict");
+      const stamp = await this.talks.stamp(sessionId);
+      if (!stamp) throw new UserError("未找到指定的 agy 会话，请确认会话编号是否正确", "invalid_params");
+      attached = { sessionId, stamp };
+    }
     const now = this.now();
     const no = this.store.takeNo();
     const t = { id: `t${no}-${now.toString(36)}`, no, status: "todo", createdAt: now, updatedAt: now, ...extra };
     this.store.tasks.set(t.id, t);
+    if (attached) {
+      return { task: await this.attachExistingSession(t, w, attached.sessionId, attached.stamp) };
+    }
     this.touch(t);
     if (!v.run) return { task: this.view(t) };
     try {
@@ -2174,9 +2235,9 @@ function makeApi(s2, feed2, saveUi = () => {
     "folder.list": (p) => s2.folders(p.path),
     "project.add": (p) => s2.addProject(p.path),
     "project.remove": (p) => s2.dropProject(p.id),
-    "update.status": () => updater2?.status() ?? { phase: "idle", currentVersion: true ? "1.1.1" : "1.1.0", available: false },
-    "update.check": (p) => updater2?.check({ force: !!p.force, silent: !!p.silent }) ?? { phase: "idle", currentVersion: true ? "1.1.1" : "1.1.0", available: false },
-    "update.install": () => updater2?.install() ?? { phase: "idle", currentVersion: true ? "1.1.1" : "1.1.0", available: false },
+    "update.status": () => updater2?.status() ?? { phase: "idle", currentVersion: true ? "1.2.0" : "1.1.0", available: false },
+    "update.check": (p) => updater2?.check({ force: !!p.force, silent: !!p.silent }) ?? { phase: "idle", currentVersion: true ? "1.2.0" : "1.1.0", available: false },
+    "update.install": () => updater2?.install() ?? { phase: "idle", currentVersion: true ? "1.2.0" : "1.1.0", available: false },
     "tool.create": (p) => create(s2, p),
     "tool.list": (p) => list(s2, p)
   };
@@ -2249,6 +2310,7 @@ async function create(s2, p) {
     effort: typeof p.effort === "string" ? p.effort : void 0
   });
   const access3 = accessFor(s2, defaults, typeof p.access === "string" ? p.access : void 0);
+  const rawSessionId = typeof p.sessionId === "string" && p.sessionId.trim() ? p.sessionId.trim() : typeof p.conversationId === "string" && p.conversationId.trim() ? p.conversationId.trim() : "";
   const r = await s2.save({
     title: p.title,
     desc: p.description ?? "",
@@ -2261,13 +2323,14 @@ async function create(s2, p) {
     worktree: !!p.worktree,
     start: p.start,
     due: p.due,
-    run: !!p.run
+    run: rawSessionId ? false : !!p.run,
+    ...rawSessionId ? { sessionId: rawSessionId } : {}
   });
   const created = s2.store.tasks.get(r.task.id);
   console.info(
-    `agy-tasks tool.create 已建单：${code(created)} ${created.title}（${created.projectName}，model=${created.model ?? "default"}，effort=${created.effort ?? "default"}，access=${created.access}，priority=${created.priority}，run=${!!p.run}）`
+    `agy-tasks tool.create 已建单：${code(created)} ${created.title}（${created.projectName}，model=${created.model ?? "default"}，effort=${created.effort ?? "default"}，access=${created.access}，priority=${created.priority}，run=${!rawSessionId && !!p.run}${rawSessionId ? `，sessionId=${created.run?.thread ?? rawSessionId}` : ""}）`
   );
-  return { ...line(created), error: r.error };
+  return { ...line(created), ...rawSessionId ? { sessionId: created.run?.thread ?? rawSessionId } : {}, error: r.error };
 }
 function list(s2, p) {
   const all = [...s2.store.tasks.values()].filter((t) => !t.archivedAt && (!p.status || t.status === p.status)).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -3443,7 +3506,7 @@ var feed = new Feed();
 var store = new Store(kv, log);
 var s = new Service({ store, connect, dir, log, post: (event, payload) => feed.push(event, payload) });
 var updater = new Updater({
-  currentVersion: "1.1.1",
+  currentVersion: "1.2.0",
   repo: "dadadedahuamao/agy-tasks",
   dataDir: dir,
   kv,
@@ -3497,7 +3560,7 @@ var server = createServer2((socket) => {
       if (given.length !== token.length || !timingSafeEqual2(given, token)) return void socket.destroy();
       known = true;
       sockets.add(socket);
-      return send({ hello: { version: "1.1.1", busy: s.running > 0 } });
+      return send({ hello: { version: "1.2.0", busy: s.running > 0 } });
     }
     if (m.method === "quit") {
       if (s.running) return send({ id: m.id, error: { message: "正在执行任务", code: "conflict" } });
@@ -3531,7 +3594,7 @@ if (process.platform !== "win32") {
   await rm4(address, { force: true });
 }
 server.listen(address, () => {
-  log(`启动 ${"1.1.1"}，进程 ${process.pid}`);
+  log(`启动 ${"1.2.0"}，进程 ${process.pid}`);
   if (stay) {
     console.log("看板的后台已启动。关闭 agy 后任务会继续执行，按 Ctrl + C 停止。");
     void openWeb(args.includes("--quiet")).then((o) => console.log("网页地址：" + (o.link ?? o.url)), (e) => console.log(e.message));

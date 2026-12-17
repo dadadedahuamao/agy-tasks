@@ -173,7 +173,7 @@ var daemonScript = (dist2) => path2.join(dist2, "daemon.mjs");
 
 // src/service/server.ts
 var dist = path3.dirname(fileURLToPath(import.meta.url));
-var wire = new Wire(dataDir(), daemonScript(dist), "1.1.1");
+var wire = new Wire(dataDir(), daemonScript(dist), "1.2.0");
 process.chdir(os2.homedir());
 var BOARD = "ui://agy-tasks/board.html";
 var PAGE = "text/html;profile=mcp-app";
@@ -212,7 +212,8 @@ var tools = [
         start: { type: "string", description: "开始日期，格式 2026-01-31" },
         due: { type: "string", description: "截止日期，格式 2026-01-31" },
         worktree: { type: "boolean", description: "是否在独立的 Git 工作树里执行" },
-        run: { type: "boolean", description: "创建后立即交给 agy 执行" }
+        run: { type: "boolean", description: "创建后立即交给 agy 执行" },
+        sessionId: { type: "string", description: "已有 agy 会话编号（支持纯 ID 或 conversation://*）；传入后直接绑定追踪该会话，不发送新消息、不打断原会话执行" }
       }
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
@@ -276,7 +277,7 @@ var handlers = {
     return {
       protocolVersion: VERSIONS.includes(p?.protocolVersion) ? p.protocolVersion : VERSIONS[0],
       capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: "agy-tasks", title: "任务看板", version: "1.1.1" }
+      serverInfo: { name: "agy-tasks", title: "任务看板", version: "1.2.0" }
     };
   },
   ping: () => ({}),
