@@ -561,7 +561,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     o.observe(el)
     return () => o.disconnect()
   }, [])
-  const width = ([[1080, ' w-m'], [800, ' w-s'], [540, ' w-xs']] as const).map(([w, name]) => (width0 && width0 < w ? name : '')).join('')
+  const width = ([[1200, ' w-m'], [800, ' w-s'], [540, ' w-xs']] as const).map(([w, name]) => (width0 && width0 < w ? name : '')).join('')
   const broken = phase === 'broken'
   const locked = phase !== 'ready' || readOnly
   /** 还在载入时先记下，载入完立刻打开 */
