@@ -1,4 +1,6 @@
 // 插件入口：把看板页面和工具提供给 agy，实际工作交给后台
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { appendFile, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,9 +11,17 @@ import { daemonScript, lines, Wire } from './wire.ts'
 
 const dist = path.dirname(fileURLToPath(import.meta.url))
 const wire = new Wire(dataDir(), daemonScript(dist), APP_VERSION)
+/** 计算看板页面内容短指纹，避免客户端强缓存过期 HTML */
+const boardHash = (() => {
+  try {
+    return createHash('sha256').update(readFileSync(path.join(dist, 'board.html'))).digest('hex').slice(0, 8)
+  } catch {
+    return 'live'
+  }
+})()
 // 启动时的工作目录是插件自己的安装目录。Windows 不能移动正在使用的目录，不离开就无法升级和卸载
 process.chdir(os.homedir())
-const BOARD = 'ui://agy-tasks/board.html'
+const BOARD = `ui://agy-tasks/board-${APP_VERSION}-${boardHash}.html`
 const PAGE = 'text/html;profile=mcp-app'
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 /** 能在对话旁边显示页面的客户端会声明这项能力。终端里没有，改为打开浏览器 */

@@ -743,3 +743,24 @@ test('agy 不支持会话服务或超过七天时放弃归档，共用会话等�
   s.archive(u.id)
   await until(() => archivedOps.length === 1)
 })
+
+test('归档暂忙时视图透出待归档状态，支持保活判定与强制立即重试', async () => {
+  const { s, go, task, clock, archiveFail } = await setup()
+  const t = await go('暂忙任务')
+  await until(() => t.status === 'pending')
+  s.accept(t.id)
+  archiveFail.error = new Error('服务繁忙')
+
+  s.archive(t.id)
+  const view = await s.waitArchiveSync(t.id)
+  assert.equal(view.run?.archiving?.to, true)
+  assert.equal(s.hasPendingSync, true)
+  assert.equal(s.hasActiveSync(), true)
+
+  clock.t += 3 * 36e5
+  assert.equal(s.hasActiveSync(), false)
+  archiveFail.error = undefined
+  s.retryTalkArchives(true)
+  await until(() => !task(t.id).run?.archiving)
+  assert.equal(s.hasPendingSync, false)
+})

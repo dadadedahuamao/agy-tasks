@@ -388,13 +388,13 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     if (!t.id.startsWith('prompt:')) return put(t)
     setPromptRequests((list) => list.flatMap((item) => item.id !== t.id ? [item] : t.run?.request ? [t] : []))
   }
-  const change = (name: string, t: TaskView, text: string) =>
+  const change = (name: string, t: TaskView, text: string | ((next: TaskView) => string)) =>
     act(async () => {
       const r: { task: TaskView; undo?: string } = await api.request(name, { id: t.id })
       put(r.task)
       setPop(null)
       openModal(null)
-      say(text, r.undo)
+      say(typeof text === 'function' ? text(r.task) : text, r.undo)
     })
   const x: Actions = {
     busy,
@@ -510,8 +510,14 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         say(`已从看板移除「${name}」`)
       }),
     sure: (type, t) => {
-      if (type === 'move') return void change('task.archive', t, '已移入归档')
-      if (type === 'restore') return void change('task.restore', t, '已恢复到看板')
+      if (type === 'move')
+        return void change('task.archive', t, (next) =>
+          next.run?.archiving?.to ? '已移入归档，会话暂忙，稍后自动归档' : '已移入归档'
+        )
+      if (type === 'restore')
+        return void change('task.restore', t, (next) =>
+          next.run?.archiving?.to === false ? '已恢复到看板，会话暂忙，稍后自动取消归档' : '已恢复到看板'
+        )
       if (type === 'delete') return void x.remove([t.id], false)
       void act(async () => {
         put(await api.request('task.' + type, { id: t.id }))

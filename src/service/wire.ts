@@ -1,11 +1,41 @@
 // 插件进程与后台之间的通信：每行一条 JSON
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { connect as dial, type Socket } from 'node:net'
 import path from 'node:path'
 import { secret, socketPath } from './files.ts'
 
-export interface Hello { version: string; busy: boolean }
+export interface Hello { version: string; build?: string; busy: boolean }
+/** 计算后台脚本内容短指纹，热更新覆盖同版本号产物后自动切换新后台 */
+function scriptBuildId(file: string): string | undefined {
+  try {
+    return createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 8)
+  } catch {
+    return undefined
+  }
+}
+/** Windows 客户端退出时会连同所属 JobObject 强杀普通子进程，通过 WMI 启动独立后台以保障挂起归档完成 */
+function launchBreakawayDaemon(exe: string, argv: string[], cwd: string): boolean {
+  if (process.platform !== 'win32' || process.env.AGY_TASKS_AGY || process.env.AGY_TASKS_HOME || process.env.AGY_TASKS_GEMINI) return false
+  try {
+    const cmdLine = [exe, ...argv].map((s) => `"${s.replace(/"/g, '\\"')}"`).join(' ')
+    const ps = [
+      '$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }',
+      '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:AT_CMD; CurrentDirectory = $env:AT_CWD; ProcessStartupInformation = $si }',
+      'if ($r.ReturnValue -ne 0) { exit 1 }'
+    ].join('; ')
+    const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], {
+      env: { ...process.env, AT_CMD: cmdLine, AT_CWD: cwd },
+      windowsHide: true,
+      timeout: 5000
+    })
+    return res.status === 0
+  } catch {
+    return false
+  }
+}
 /** 把收到的数据按行解析 */
 export function lines(s: NodeJS.ReadableStream, fn: (m: any) => void) {
   let buf = ''
@@ -73,16 +103,21 @@ export class Wire {
     return p
   }
   private async open(): Promise<{ socket: Socket; hello: Hello }> {
+    const build = scriptBuildId(this.script)
     const found = await this.reach()
     if (found) {
-      // 插件升级后换用新的后台。正在执行任务时先沿用旧的，等它空闲
-      if (!newer(this.version, found.hello.version) || found.hello.busy) return found
+      // 插件升级或同版本热刷新后换用新的后台，正在执行任务时先沿用旧的等它空闲
+      const outdated = newer(this.version, found.hello.version) || (!!build && found.hello.build !== build)
+      if (!outdated || found.hello.busy) return found
       await this.send(found.socket, 'quit', {}).catch(() => {})
       found.socket.destroy()
       for (let i = 0; i < 50 && (await this.reach(true)); i++) await pause(100)
     }
     await mkdir(this.dir, { recursive: true })
-    spawn(process.execPath, [this.script, this.dir, ...(this.resume ? ['--resume'] : [])], { detached: true, stdio: 'ignore', windowsHide: true, cwd: this.dir }).on('error', () => {}).unref()
+    const argv = [this.script, this.dir, ...(this.resume ? ['--resume'] : [])]
+    if (!launchBreakawayDaemon(process.execPath, argv, this.dir)) {
+      spawn(process.execPath, argv, { detached: true, stdio: 'ignore', windowsHide: true, cwd: this.dir }).on('error', () => {}).unref()
+    }
     for (let i = 0; i < 100; i++) {
       await pause(50 + i * 2)
       const l = await this.reach()

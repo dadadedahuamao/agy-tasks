@@ -257,6 +257,7 @@ export function Archive({ list, x }: { list: TaskView[]; x: Actions }) {
                       <b class="trunc">{t.title}</b>
                       <span class="dim num">
                         {code(t)}，{projectName(t)}
+                        {t.run?.archiving?.to ? ' · 会话待自动归档' : ''}
                       </span>
                     </button>
                     <button class="btn sm" onClick={() => x.modal({ type: 'restore', id: t.id })}>

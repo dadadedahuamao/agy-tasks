@@ -93,11 +93,20 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
     'task.tidy': (p) => s.tidy(p.id),
     'task.accept': (p) => s.accept(p.id),
     'task.reopen': (p) => s.reopen(p.id),
-    'task.archive': (p) => s.archive(p.id),
-    'task.restore': (p) => s.restore(p.id),
+    'task.archive': async (p) => {
+      const res = s.archive(p.id)
+      return { ...res, task: await s.waitArchiveSync(p.id) }
+    },
+    'task.restore': async (p) => {
+      s.restore(p.id)
+      return { task: await s.waitArchiveSync(p.id) }
+    },
     'task.delete': (p) => s.delete(p.id),
     'task.deleteMany': (p) => s.deleteMany(Array.isArray(p.ids) ? p.ids : []),
-    'task.undo': (p) => s.undo(p.token),
+    'task.undo': async (p) => {
+      const res = s.undo(p.token)
+      return { task: await s.waitArchiveSync(res.task.id) }
+    },
     'image.put': (p) => s.images.put(p as ImagePart),
     'image.thumb': (p) => s.images.thumb(p.id),
     'image.read': (p) => s.images.read(p.id, Number(p.i) || 0),

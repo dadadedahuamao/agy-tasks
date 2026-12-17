@@ -5,7 +5,8 @@ var __export = (target, all) => {
 };
 
 // src/service/daemon.ts
-import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { createHash as createHash3, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { appendFile, mkdir as mkdir7, rm as rm6, stat as stat7 } from "node:fs/promises";
 import { createServer as createServer3 } from "node:net";
 import path13 from "node:path";
@@ -1373,9 +1374,11 @@ var FILES_FOR = 8e3;
 var SEEN_FOR = 6e4;
 var QUIET = 25e3;
 var PEEK_GAP = 8e3;
-var ARCHIVE_RETRY = 6e4;
+var ARCHIVE_RETRY = 5e3;
 var ARCHIVE_RETRY_SLOW = 30 * 6e4;
 var ARCHIVE_GIVE_UP = 7 * DAY;
+var ARCHIVE_SYNC_WAIT = 1500;
+var ACTIVE_SYNC_KEEP = 2 * 36e5;
 var CLIENT_LOST = 6e4;
 var CLIENT_START = 8e3;
 var MODE = { ask: "default", edit: "accept-edits", auto: "auto", full: "default" };
@@ -1444,9 +1447,24 @@ var Service = class _Service {
   get treeRoot() {
     return path8.join(this.d.dir, "worktrees");
   }
-  /** 正在执行或正在处理的数量。不为零时后台不能退出 */
+  /** 正在执行或正在处理的数量，不为零时后台不能退出 */
   get running() {
     return this.lives.size + this.busy.size;
+  }
+  /** 是否存在尚未完成的会话归档待办 */
+  get hasPendingSync() {
+    if (this.store.readOnly) return false;
+    for (const t of this.store.tasks.values()) if (t.run?.archiving) return true;
+    return false;
+  }
+  /** 是否存在近期产生的会话归档待办，用于在客户端关闭期间保持后台守候 */
+  hasActiveSync(maxAgeMs = ACTIVE_SYNC_KEEP) {
+    if (this.store.readOnly) return false;
+    const now = this.now();
+    for (const t of this.store.tasks.values()) {
+      if (t.run?.archiving && now - t.run.archiving.since < maxAgeMs) return true;
+    }
+    return false;
   }
   /** 记下客户端的连接信息。第一次连接后，任务固定在客户端会话里执行 */
   hello(v) {
@@ -1698,11 +1716,17 @@ var Service = class _Service {
       readOnly: this.store.readOnly
     };
   }
+  /** 生成供前端展示的任务摘要视图，包含尚未完成的会话同步状态 */
   view(t) {
     const { run: r, ...rest } = t;
     if (!r) return rest;
-    const { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside, client: client2 } = r;
-    return { ...rest, branch: r.branch, path: r.path, run: { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside, client: client2 } };
+    const { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside, client: client2, archiving } = r;
+    return {
+      ...rest,
+      branch: r.branch,
+      path: r.path,
+      run: { startedAt, endedAt, now, calls, ask, request, thread, worktree, outside, client: client2, ...archiving ? { archiving } : {} }
+    };
   }
   detail(id) {
     const r = this.need(id).run;
@@ -2723,10 +2747,31 @@ ${pics.map((id, i) => `图片 ${i + 1}：${this.images.file(id)}`).join("\n")}`;
   }
   /** 按同步归档会话开关记下要归档或取消归档的会话并立即尝试一次，待办随任务保存，后台重启后继续 */
   async syncTalkArchive(t, archived) {
-    if (!this.store.settings.archiveChatWithTask || !t.run?.thread) return;
+    if (!this.store.settings.archiveChatWithTask || !t.run?.thread) {
+      if (t.run?.archiving) {
+        t.run.archiving = void 0;
+        this.archiveRetryAt.delete(t.id);
+        this.store.put(t);
+        this.d.post("task", this.view(t));
+      }
+      return;
+    }
     t.run.archiving = { to: archived, since: this.now() };
     this.store.put(t);
+    this.d.post("task", this.view(t));
     await this.queueTalkArchive(t.id, true);
+  }
+  /** 等待当前首次会话归档同步尝试完成或到达短超时，返回任务最新摘要视图 */
+  async waitArchiveSync(id, timeoutMs = ARCHIVE_SYNC_WAIT) {
+    await Promise.race([
+      this.archiveJobs.catch(() => {
+      }),
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, Math.max(10, timeoutMs * this.pace));
+        timer.unref?.();
+      })
+    ]);
+    return this.view(this.need(id));
   }
   /** 将任务的会话归档待办排入队列，first 表示首次尝试，失败时记录原因 */
   queueTalkArchive(id, first2 = false) {
@@ -2734,7 +2779,7 @@ ${pics.map((id, i) => `图片 ${i + 1}：${this.images.file(id)}`).join("\n")}`;
     this.archiveJobs = this.archiveJobs.then(() => this.applyTalkArchive(id, first2)).catch((e) => this.log("同步会话归档异常：" + textOf(e)));
     return this.archiveJobs;
   }
-  /** 执行任务当前的会话归档待办，失败时保留待办等待重试，完成或放弃后清除，后台退出时留到下次 */
+  /** 执行任务当前的会话归档待办，失败时保留待办等待重试，完成或放弃后清除并推送最新状态 */
   async applyTalkArchive(id, first2) {
     if (this.closing) return;
     const t = this.store.tasks.get(id);
@@ -2767,12 +2812,18 @@ ${pics.map((id, i) => `图片 ${i + 1}：${this.images.file(id)}`).join("\n")}`;
     cur.run.archiving = void 0;
     this.archiveRetryAt.delete(id);
     this.store.put(cur);
+    this.d.post("task", this.view(cur));
   }
-  /** 重试到期的会话归档待办，包括后台重启前遗留的 */
-  retryTalkArchives() {
+  /** 重试到期的会话归档待办，force 为真时忽略冷却时间立即抢占重试 */
+  retryTalkArchives(force = false) {
     if (this.store.readOnly) return;
-    for (const t of this.store.tasks.values())
-      if (t.run?.archiving && (this.archiveRetryAt.get(t.id) ?? 0) <= this.now()) void this.queueTalkArchive(t.id);
+    const now = this.now();
+    for (const t of this.store.tasks.values()) {
+      if (!t.run?.archiving) continue;
+      const retryAt = this.archiveRetryAt.get(t.id) ?? 0;
+      if (retryAt === Infinity) continue;
+      if (force || retryAt <= now) void this.queueTalkArchive(t.id);
+    }
   }
   /** 删除单个任务并同步清理其独占关联会话，支持任意状态 */
   async delete(id) {
@@ -3049,11 +3100,20 @@ function makeApi(s2, feed2, saveUi = () => {
     "task.tidy": (p) => s2.tidy(p.id),
     "task.accept": (p) => s2.accept(p.id),
     "task.reopen": (p) => s2.reopen(p.id),
-    "task.archive": (p) => s2.archive(p.id),
-    "task.restore": (p) => s2.restore(p.id),
+    "task.archive": async (p) => {
+      const res = s2.archive(p.id);
+      return { ...res, task: await s2.waitArchiveSync(p.id) };
+    },
+    "task.restore": async (p) => {
+      s2.restore(p.id);
+      return { task: await s2.waitArchiveSync(p.id) };
+    },
     "task.delete": (p) => s2.delete(p.id),
     "task.deleteMany": (p) => s2.deleteMany(Array.isArray(p.ids) ? p.ids : []),
-    "task.undo": (p) => s2.undo(p.token),
+    "task.undo": async (p) => {
+      const res = s2.undo(p.token);
+      return { task: await s2.waitArchiveSync(res.task.id) };
+    },
     "image.put": (p) => s2.images.put(p),
     "image.thumb": (p) => s2.images.thumb(p.id),
     "image.read": (p) => s2.images.read(p.id, Number(p.i) || 0),
@@ -4332,6 +4392,13 @@ function lines(s2, fn) {
 
 // src/service/daemon.ts
 var IDLE2 = 3e4;
+var buildId = (() => {
+  try {
+    return createHash3("sha256").update(readFileSync(process.argv[1] ?? "")).digest("hex").slice(0, 8);
+  } catch {
+    return void 0;
+  }
+})();
 var WEB_IDLE = 15e4;
 var args = process.argv.slice(2);
 var stay = args.includes("--stay");
@@ -4381,16 +4448,32 @@ var openWeb = async (quiet) => {
   if (!quiet) await launch(url);
   return { url: web.address, opened: !quiet, link: quiet ? url : void 0 };
 };
+var burstTimers = /* @__PURE__ */ new Set();
 var idleAt = Date.now();
 var leaving = false;
 var quit = async () => {
   if (leaving) return;
   leaving = true;
+  for (const t of burstTimers) clearTimeout(t);
+  burstTimers.clear();
   server.close();
   web.close();
   await s.dispose().catch(() => {
   });
   process.exit(0);
+};
+var scheduleReleaseBurst = () => {
+  for (const t of burstTimers) clearTimeout(t);
+  burstTimers.clear();
+  for (const delay of [250, 1200, 3e3]) {
+    const timer = setTimeout(() => {
+      burstTimers.delete(timer);
+      if (leaving || !s.hasPendingSync) return;
+      void ready.then(() => s.retryTalkArchives(true)).catch((e) => log("释放锁抢占同步会话异常：" + e.message));
+    }, delay);
+    timer.unref?.();
+    burstTimers.add(timer);
+  }
 };
 var ready = Promise.resolve();
 var server = createServer3((socket) => {
@@ -4398,14 +4481,17 @@ var server = createServer3((socket) => {
   const send = (o) => void (!socket.destroyed && socket.write(JSON.stringify(o) + "\n"));
   socket.on("error", () => {
   });
-  socket.on("close", () => sockets.delete(socket));
+  socket.on("close", () => {
+    sockets.delete(socket);
+    if (!leaving && sockets.size === 0 && s.hasPendingSync) scheduleReleaseBurst();
+  });
   lines(socket, async (m) => {
     if (!known) {
       const given = Buffer.from(String(m.hello?.token ?? ""));
       if (given.length !== token.length || !timingSafeEqual2(given, token)) return void socket.destroy();
       known = true;
       sockets.add(socket);
-      return send({ hello: { version: "1.4.0", busy: s.running > 0 } });
+      return send({ hello: { version: "1.4.0", build: buildId, busy: s.running > 0 } });
     }
     if (m.method === "quit") {
       if (s.running) return send({ id: m.id, error: { message: "正在执行任务", code: "conflict" } });
@@ -4451,6 +4537,7 @@ server.listen(address, () => {
   ready = (async () => {
     s.ui = await kv.get("ui").catch(() => null) ?? {};
     await s.init(args.includes("--resume"));
+    s.retryTalkArchives(true);
     await updater.init();
   })();
   const initCheck = setTimeout(() => void ready.then(() => updater.maybeAutoCheck()).catch((e) => log("首次检测更新异常：" + e.message)), UPDATE_INITIAL_DELAY_MS);
@@ -4459,12 +4546,12 @@ server.listen(address, () => {
 for (const sig2 of ["SIGINT", "SIGTERM"]) process.on(sig2, () => void quit());
 setInterval(() => {
   if (Date.now() - polled < 15e3 || tick % 8 === 0) void ready.then(() => s.follow()).catch((e) => log("读取客户端会话异常：" + e.message));
+  if (!leaving && s.hasPendingSync) void ready.then(() => s.retryTalkArchives()).catch((e) => log("快速重试会话归档异常：" + e.message));
 }, 2e3);
 var tick = 0;
 setInterval(() => {
   tick++;
   if (Date.now() - polled < 15e3 || sockets.size && tick % 8 === 0) void s.look();
-  if (tick % 5 === 0) void ready.then(() => s.retryTalkArchives()).catch((e) => log("后台重试会话归档异常：" + e.message));
   if (tick % 75 === 0) {
     void ready.then(() => updater.maybeAutoCheck()).catch((e) => log("定时检测更新异常：" + e.message));
   }
@@ -4476,6 +4563,6 @@ setInterval(() => {
     store.retry();
     if (tick % 15 === 0) feed.push("notice", `任务没有保存成功：${store.lastError}`);
   }
-  if (stay || sockets.size || s.running || Date.now() - web.usedAt < WEB_IDLE) idleAt = Date.now();
+  if (stay || sockets.size || s.running || s.hasActiveSync() || Date.now() - web.usedAt < WEB_IDLE) idleAt = Date.now();
   else if (Date.now() - idleAt > IDLE2) void quit();
 }, 4e3);

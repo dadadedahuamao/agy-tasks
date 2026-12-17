@@ -101,7 +101,7 @@ export interface Task {
 
 /** 列表用的摘要，不含动态、文件和会话内容 */
 export interface TaskView extends Omit<Task, 'run'> {
-  run?: Pick<Run, 'startedAt' | 'endedAt' | 'now' | 'calls' | 'ask' | 'request' | 'thread' | 'worktree' | 'outside' | 'client'>
+  run?: Pick<Run, 'startedAt' | 'endedAt' | 'now' | 'calls' | 'ask' | 'request' | 'thread' | 'worktree' | 'outside' | 'client' | 'archiving'>
 }
 export interface TaskDetail {
   id: string
