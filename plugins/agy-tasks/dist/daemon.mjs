@@ -6,9 +6,9 @@ var __export = (target, all) => {
 
 // src/service/daemon.ts
 import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { appendFile, mkdir as mkdir4, rm as rm3, stat as stat6 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir6, rm as rm4, stat as stat6 } from "node:fs/promises";
 import { createServer as createServer2 } from "node:net";
-import path9 from "node:path";
+import path11 from "node:path";
 
 // src/service/api.ts
 import path7 from "node:path";
@@ -139,7 +139,7 @@ var connect = async (cwd, full) => {
     })
   };
   try {
-    await link.call("initialize", { protocolVersion: 1, clientInfo: { name: "agy-tasks", title: "Agy Tasks", version: "1.0.6" }, clientCapabilities: { elicitation: { form: {} } } }, 3e4);
+    await link.call("initialize", { protocolVersion: 1, clientInfo: { name: "agy-tasks", title: "Agy Tasks", version: "1.1.0" }, clientCapabilities: { elicitation: { form: {} } } }, 3e4);
   } catch (e) {
     void link.close();
     throw e;
@@ -757,14 +757,14 @@ function normalizeTaskDefaults(raw) {
   const model = typeof src.model === "string" && src.model.trim() ? src.model.trim() : void 0;
   const effort = typeof src.effort === "string" && src.effort.trim() ? src.effort.trim() : void 0;
   const rawAccess = typeof src.access === "string" ? src.access : void 0;
-  const access2 = rawAccess && ACCESS_SET.has(rawAccess) ? rawAccess : void 0;
+  const access3 = rawAccess && ACCESS_SET.has(rawAccess) ? rawAccess : void 0;
   const rawPriority = typeof src.priority === "string" ? src.priority : void 0;
   const priority = rawPriority && PRIORITIES.has(rawPriority) ? rawPriority : void 0;
-  if (!model && !effort && !access2 && !priority) return void 0;
+  if (!model && !effort && !access3 && !priority) return void 0;
   return {
     ...model ? { model } : {},
     ...effort ? { effort } : {},
-    ...access2 ? { access: access2 } : {},
+    ...access3 ? { access: access3 } : {},
     ...priority ? { priority } : {}
   };
 }
@@ -1219,7 +1219,7 @@ var Service = class {
       const key = [...seen.keys()].find((k) => norm(k) === norm(dir2)) ?? dir2;
       seen.set(key, Math.max(seen.get(key) ?? 0, Date.parse(s2.updatedAt) || 0));
     }
-    this.seen = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([path10, at]) => ({ path: path10, at }));
+    this.seen = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([path12, at]) => ({ path: path12, at }));
     this.seenAt = this.now();
   }
   meta() {
@@ -2110,7 +2110,7 @@ var Feed = class {
     const seen = /* @__PURE__ */ new Set();
     for (const { seq, change } of [...this.list].reverse()) {
       if (seq <= from) break;
-      const key = change[0] === "task" || change[0] === "removed" ? change[1].id : change[0] === "meta" ? "meta" : String(seq);
+      const key = change[0] === "task" || change[0] === "removed" ? change[1].id : change[0] === "meta" ? "meta" : change[0] === "update" ? "update" : String(seq);
       if (!seen.has(key)) out.unshift(change);
       seen.add(key);
     }
@@ -2119,7 +2119,7 @@ var Feed = class {
 };
 var where = (p) => ["page", "side", "web"].includes(p?.where) ? p.where : "page";
 function makeApi(s2, feed2, saveUi = () => {
-}) {
+}, updater2) {
   const table = {
     snapshot: async (p) => {
       const seq = feed2.last;
@@ -2174,6 +2174,9 @@ function makeApi(s2, feed2, saveUi = () => {
     "folder.list": (p) => s2.folders(p.path),
     "project.add": (p) => s2.addProject(p.path),
     "project.remove": (p) => s2.dropProject(p.id),
+    "update.status": () => updater2?.status() ?? { phase: "idle", currentVersion: true ? "1.1.0" : "1.1.0", available: false },
+    "update.check": (p) => updater2?.check({ force: !!p.force, silent: !!p.silent }) ?? { phase: "idle", currentVersion: true ? "1.1.0" : "1.1.0", available: false },
+    "update.install": () => updater2?.install() ?? { phase: "idle", currentVersion: true ? "1.1.0" : "1.1.0", available: false },
     "tool.create": (p) => create(s2, p),
     "tool.list": (p) => list(s2, p)
   };
@@ -2245,7 +2248,7 @@ async function create(s2, p) {
     model: typeof p.model === "string" ? p.model : void 0,
     effort: typeof p.effort === "string" ? p.effort : void 0
   });
-  const access2 = accessFor(s2, defaults, typeof p.access === "string" ? p.access : void 0);
+  const access3 = accessFor(s2, defaults, typeof p.access === "string" ? p.access : void 0);
   const r = await s2.save({
     title: p.title,
     desc: p.description ?? "",
@@ -2253,7 +2256,7 @@ async function create(s2, p) {
     projectId: w.projectId,
     workspaceId: w.id,
     ...chosenModel,
-    access: access2,
+    access: access3,
     priority,
     worktree: !!p.worktree,
     start: p.start,
@@ -2330,9 +2333,690 @@ async function secret(dir2) {
   throw new Error("无法读取任务看板的数据目录");
 }
 
+// src/shared/update.ts
+var UPDATE_INTERVAL_MS = 2 * 60 * 60 * 1e3;
+var UPDATE_RETRY_MS = 10 * 60 * 1e3;
+var UPDATE_INITIAL_DELAY_MS = 10 * 1e3;
+var UPDATE_POLL_TICK_MS = 5 * 60 * 1e3;
+var TRUSTED_DOWNLOAD_HOSTS = /* @__PURE__ */ new Set([
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+  "github-releases.githubusercontent.com"
+]);
+function normalizeVersion(raw) {
+  const parts = parseVersion(raw);
+  return parts ? `${parts[0]}.${parts[1]}.${parts[2]}` : "";
+}
+function parseVersion(raw) {
+  const m = /^\s*v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\s*$/.exec(String(raw ?? ""));
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+function compareVersions(a, b) {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  if (!pa || !pb) return 0;
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+function isNewerVersion(remote, current) {
+  return compareVersions(remote, current) > 0;
+}
+function isTrustedReleaseUrl(rawUrl, repo) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    if (!TRUSTED_DOWNLOAD_HOSTS.has(host)) return false;
+    if (host === "github.com") {
+      const prefix = `/${repo.toLowerCase()}/releases/`;
+      return u.pathname.toLowerCase().startsWith(prefix);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function isValidSha256(value) {
+  return /^[0-9a-f]{64}$/i.test(String(value ?? "").trim());
+}
+function parseSha256Sums(content, filename) {
+  const target = filename.trim().toLowerCase();
+  for (const line2 of String(content ?? "").split(/\r?\n/)) {
+    const m = /^\s*([0-9a-f]{64})\s+\*?(.+?)\s*$/i.exec(line2);
+    if (!m) continue;
+    const name = m[2].split(/[\\/]/).pop()?.toLowerCase();
+    if (name === target) return m[1].toLowerCase();
+  }
+  return "";
+}
+function summarizeReleaseNotes(notes, maxLines = 4, maxChars = 220) {
+  const lines2 = String(notes ?? "").replace(/\r\n/g, "\n").split("\n").map((line2) => line2.replace(/^\s*#{1,6}\s*/, "").replace(/^\s*[-*•]\s*/, "").replace(/\*\*(.+?)\*\*/g, "$1").trim()).filter((line2) => line2 && !/^v?\d+\.\d+\.\d+/.test(line2) && !/^---+$/.test(line2));
+  const picked = lines2.slice(0, maxLines).join("\n");
+  if (!picked) return "包含最新功能改进与问题修复";
+  return picked.length > maxChars ? `${picked.slice(0, maxChars - 1)}…` : picked;
+}
+
+// src/service/updater.ts
+import { execFile as execFile4 } from "node:child_process";
+import { createHash as createHash2 } from "node:crypto";
+import { existsSync } from "node:fs";
+import { access as access2, cp, mkdir as mkdir5, readdir as readdir4, readFile as readFile5, rm as rm3 } from "node:fs/promises";
+import os6 from "node:os";
+import path10 from "node:path";
+
+// src/service/zip.ts
+import { mkdir as mkdir4, writeFile as writeFile3 } from "node:fs/promises";
+import path9 from "node:path";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
+var CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+function crc32(buf) {
+  let c = 4294967295;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 255] ^ c >>> 8;
+  return (c ^ 4294967295) >>> 0;
+}
+function findEocd(buf) {
+  const minOffset = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - 22; i >= minOffset; i--) {
+    if (buf.readUInt32LE(i) === 101010256) return i;
+  }
+  throw new Error("安装包格式无效：未找到 ZIP 索引");
+}
+function safeEntryPath(destDir, entryName) {
+  const normalized = entryName.replace(/\\/g, "/");
+  if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) {
+    throw new Error(`安装包包含非法绝对路径：${entryName}`);
+  }
+  const resolvedRoot = path9.resolve(destDir);
+  const resolvedTarget = path9.resolve(resolvedRoot, normalized);
+  const rel = path9.relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel.startsWith("..") || path9.isAbsolute(rel)) {
+    throw new Error(`安装包包含越界路径：${entryName}`);
+  }
+  return resolvedTarget;
+}
+function parseZip(archive) {
+  const eocd = findEocd(archive);
+  const totalEntries = archive.readUInt16LE(eocd + 10);
+  const centralSize = archive.readUInt32LE(eocd + 12);
+  const centralOffset = archive.readUInt32LE(eocd + 16);
+  if (centralOffset + centralSize > eocd) throw new Error("安装包索引损坏");
+  const entries = [];
+  let cursor = centralOffset;
+  for (let i = 0; i < totalEntries; i++) {
+    if (cursor + 46 > archive.length || archive.readUInt32LE(cursor) !== 33639248) {
+      throw new Error("安装包目录项损坏");
+    }
+    const method = archive.readUInt16LE(cursor + 10);
+    const expectedCrc = archive.readUInt32LE(cursor + 16);
+    const compressedSize = archive.readUInt32LE(cursor + 20);
+    const uncompressedSize = archive.readUInt32LE(cursor + 24);
+    const nameLen = archive.readUInt16LE(cursor + 28);
+    const extraLen = archive.readUInt16LE(cursor + 30);
+    const commentLen = archive.readUInt16LE(cursor + 32);
+    const localOffset = archive.readUInt32LE(cursor + 42);
+    const name = archive.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+    cursor += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/")) continue;
+    if (localOffset + 30 > archive.length || archive.readUInt32LE(localOffset) !== 67324752) {
+      throw new Error(`安装包文件头损坏：${name}`);
+    }
+    const localNameLen = archive.readUInt16LE(localOffset + 26);
+    const localExtraLen = archive.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > archive.length) throw new Error(`安装包文件截断：${name}`);
+    const compressed = archive.subarray(dataStart, dataEnd);
+    let data;
+    if (method === 0) data = Buffer.from(compressed);
+    else if (method === 8) data = inflateRawSync(compressed);
+    else throw new Error(`不支持的压缩方式（${method}）：${name}`);
+    if (data.length !== uncompressedSize) throw new Error(`安装包解压长度不匹配：${name}`);
+    if (crc32(data) !== expectedCrc) throw new Error(`安装包校验失败（CRC32 不匹配）：${name}`);
+    entries.push({ name: name.replace(/\\/g, "/"), data });
+  }
+  return entries;
+}
+async function extractZip(archive, destDir) {
+  const entries = parseZip(archive);
+  await mkdir4(destDir, { recursive: true });
+  const extracted = [];
+  for (const entry of entries) {
+    const target = safeEntryPath(destDir, entry.name);
+    await mkdir4(path9.dirname(target), { recursive: true });
+    await writeFile3(target, entry.data);
+    extracted.push(entry.name);
+  }
+  return extracted;
+}
+
+// src/service/updater.ts
+var STORAGE_KEY = "update-state";
+var REQUEST_TIMEOUT_MS = 15e3;
+var DOWNLOAD_TIMEOUT_MS = 9e4;
+var REQUIRED_FILES = ["plugin.json", "mcp_config.json", "dist/board.html", "dist/server.mjs", "dist/daemon.mjs"];
+function findAgyExecutable() {
+  const explicit = process.env.AGY_TASKS_AGY?.trim();
+  if (explicit && existsSync(explicit)) return explicit;
+  if (process.platform === "win32") {
+    const localBin = path10.join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe");
+    if (existsSync(localBin)) return localBin;
+  }
+  return "agy";
+}
+async function defaultRunPluginCli(args2) {
+  const exe = findAgyExecutable();
+  return new Promise((resolve) => {
+    execFile4(exe, ["plugin", ...args2], { windowsHide: true, timeout: 6e4, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+      const output = `${stdout ?? ""}
+${stderr ?? ""}`.trim();
+      if (err) {
+        const msg = err.code === "ENOENT" ? "没有找到 agy 命令行程序" : output || err.message;
+        return resolve({ ok: false, output: msg });
+      }
+      resolve({ ok: true, output });
+    });
+  });
+}
+async function exists2(file2) {
+  try {
+    await access2(file2);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function listRelativeFiles(rootDir, base = "") {
+  const full = path10.join(rootDir, base);
+  if (!await exists2(full)) return [];
+  const items = await readdir4(full, { withFileTypes: true });
+  const out = [];
+  for (const item of items) {
+    const rel = base ? `${base}/${item.name}` : item.name;
+    if (item.isDirectory()) out.push(...await listRelativeFiles(rootDir, rel));
+    else if (item.isFile()) out.push(rel);
+  }
+  return out;
+}
+async function syncPluginDirectory(sourceDir, targetDir) {
+  await mkdir5(targetDir, { recursive: true });
+  const nextFiles = await listRelativeFiles(sourceDir);
+  const keepSet = new Set(nextFiles);
+  const existingFiles = await listRelativeFiles(targetDir);
+  for (const rel of existingFiles) {
+    if (!keepSet.has(rel)) {
+      await rm3(path10.join(targetDir, rel), { force: true });
+    }
+  }
+  const ordered = [...nextFiles].sort((a, b) => Number(a === "mcp_config.json") - Number(b === "mcp_config.json"));
+  for (const rel of ordered) {
+    const dest = path10.join(targetDir, rel);
+    await mkdir5(path10.dirname(dest), { recursive: true });
+    await cp(path10.join(sourceDir, rel), dest, { force: true });
+  }
+}
+function classifyError(err, fallbackTitle) {
+  const e = err;
+  const msg = String(e?.message ?? err ?? "").trim();
+  if (e?.name === "AbortError" || /timeout|timed out|ETIMEDOUT/i.test(msg)) {
+    return { title: "连接 GitHub 超时", message: "请检查网络或代理设置后重试。" };
+  }
+  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|fetch failed|network/i.test(msg)) {
+    return { title: "无法连接 GitHub", message: "当前网络无法访问 GitHub Releases，请检查网络或代理后重试。" };
+  }
+  return { title: fallbackTitle, message: msg || "请稍后重试。" };
+}
+function defaultInstallDir() {
+  const geminiRoot = process.env.AGY_TASKS_GEMINI || path10.join(os6.homedir(), ".gemini");
+  return path10.join(geminiRoot, "config", "plugins", "agy-tasks");
+}
+var Updater = class {
+  deps;
+  now;
+  fetchImpl;
+  updatesDir;
+  installDir;
+  runPluginCli;
+  cache = {};
+  state;
+  checkingTask;
+  installingTask;
+  loaded = false;
+  /** 初始化更新管理器默认状态 */
+  constructor(deps) {
+    this.deps = deps;
+    this.now = deps.now ?? Date.now;
+    this.fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.updatesDir = path10.join(deps.dataDir, "updates");
+    this.installDir = deps.installDir ?? defaultInstallDir();
+    this.runPluginCli = deps.runPluginCli ?? defaultRunPluginCli;
+    this.state = {
+      phase: "idle",
+      currentVersion: normalizeVersion(deps.currentVersion) || deps.currentVersion,
+      available: false
+    };
+  }
+  /** 读取持久化更新缓存并在存在未安装新版时恢复蓝点提醒 */
+  async init() {
+    if (this.loaded) return this.status();
+    this.loaded = true;
+    try {
+      const saved = await this.deps.kv.get(STORAGE_KEY);
+      if (saved && typeof saved === "object") {
+        this.cache = {
+          lastCheckedAt: typeof saved.lastCheckedAt === "number" ? saved.lastCheckedAt : void 0,
+          lastAttemptAt: typeof saved.lastAttemptAt === "number" ? saved.lastAttemptAt : void 0,
+          etag: typeof saved.etag === "string" ? saved.etag : void 0,
+          latest: this.sanitizeRelease(saved.latest)
+        };
+      }
+      if (this.cache.latest && isNewerVersion(this.cache.latest.version, this.state.currentVersion)) {
+        this.setState({
+          phase: "available",
+          available: true,
+          latest: this.cache.latest,
+          lastCheckedAt: this.cache.lastCheckedAt
+        });
+        this.deps.log(`已从本地缓存恢复新版提醒：v${this.cache.latest.version}`);
+      } else {
+        this.state.lastCheckedAt = this.cache.lastCheckedAt;
+      }
+    } catch (err) {
+      this.deps.log(`读取更新缓存失败：${err.message}`);
+    }
+    return this.status();
+  }
+  /** 获取当前更新状态快照并附带实时运行任务数 */
+  status() {
+    return {
+      ...this.state,
+      runningCount: Math.max(0, this.deps.runningCount())
+    };
+  }
+  /** 判断当前是否到达下一次后台自动检测或失败重试时间 */
+  shouldAutoCheck() {
+    if (this.state.phase === "updating" || this.state.phase === "checking") return false;
+    const now = this.now();
+    const lastSuccess = this.cache.lastCheckedAt ?? 0;
+    const lastAttempt = this.cache.lastAttemptAt ?? 0;
+    if (lastAttempt > lastSuccess) return now - lastAttempt >= UPDATE_RETRY_MS;
+    if (!lastSuccess) return true;
+    return now - lastSuccess >= UPDATE_INTERVAL_MS;
+  }
+  /** 按周期触发后台静默检测，未到间隔时直接返回缓存状态 */
+  async maybeAutoCheck() {
+    await this.init();
+    if (!this.shouldAutoCheck()) return this.status();
+    return this.check({ force: false, silent: true });
+  }
+  /** 执行版本更新检测，支持手动强制检测与后台静默检测 */
+  async check(opts = {}) {
+    await this.init();
+    const force = !!opts.force;
+    const silent = !!opts.silent;
+    if (this.state.phase === "updating") return this.status();
+    if (!force && !this.shouldAutoCheck()) return this.status();
+    if (this.checkingTask) return this.checkingTask;
+    const task = this.runCheck(silent).finally(() => {
+      if (this.checkingTask === task) this.checkingTask = void 0;
+    });
+    this.checkingTask = task;
+    return task;
+  }
+  /** 内部执行远端清单拉取、条件请求判断与版本比较 */
+  async runCheck(silent) {
+    const prevPhase = this.state.phase;
+    const prevAvailable = this.state.available;
+    const prevLatest = this.state.latest;
+    this.deps.log(`开始检查插件更新（模式：${silent ? "后台静默" : "手动触发"}，当前版本：v${this.state.currentVersion}）`);
+    if (!silent) {
+      this.setState({ phase: "checking", errorTitle: void 0, errorMessage: void 0 });
+    }
+    this.cache.lastAttemptAt = this.now();
+    try {
+      const fetched = await this.fetchLatestRelease();
+      const checkedAt = this.now();
+      this.cache.lastCheckedAt = checkedAt;
+      this.cache.lastAttemptAt = checkedAt;
+      if (fetched.etag) this.cache.etag = fetched.etag;
+      if (fetched.release) this.cache.latest = fetched.release;
+      await this.persistCache();
+      const release = fetched.release ?? this.cache.latest;
+      const baseVersion = this.state.installedVersion ?? this.state.currentVersion;
+      if (release && isNewerVersion(release.version, baseVersion)) {
+        this.deps.log(`检测到可用新版本：v${release.version}（当前 v${baseVersion}）`);
+        this.setState({
+          phase: "available",
+          available: true,
+          latest: release,
+          lastCheckedAt: checkedAt,
+          errorTitle: void 0,
+          errorMessage: void 0
+        });
+      } else {
+        this.deps.log(`当前已是最新版本：v${baseVersion}`);
+        this.setState({
+          phase: silent && prevPhase === "idle" ? "idle" : "latest",
+          available: false,
+          latest: release,
+          lastCheckedAt: checkedAt,
+          errorTitle: void 0,
+          errorMessage: void 0
+        });
+      }
+    } catch (err) {
+      await this.persistCache();
+      const classified = classifyError(err, "检查更新失败");
+      this.deps.log(`检查插件更新失败（${silent ? "静默跳过" : "展示错误"}）：${classified.title} - ${classified.message}`);
+      if (silent) {
+        this.setState({
+          phase: prevAvailable && prevLatest ? "available" : prevPhase === "checking" ? "idle" : prevPhase,
+          available: prevAvailable,
+          latest: prevLatest
+        });
+      } else {
+        this.setState({
+          phase: "error",
+          available: prevAvailable,
+          latest: prevLatest,
+          errorTitle: classified.title,
+          errorMessage: classified.message
+        });
+      }
+    }
+    return this.status();
+  }
+  /** 下载、校验并热升级已安装的 Antigravity 插件目录，失败时自动从备份回滚 */
+  async install() {
+    await this.init();
+    if (this.installingTask) return this.installingTask;
+    const task = this.runInstall().finally(() => {
+      if (this.installingTask === task) this.installingTask = void 0;
+    });
+    this.installingTask = task;
+    return task;
+  }
+  /** 内部执行完整的下载、SHA-256 校验、备份与逐文件热替换流程 */
+  async runInstall() {
+    let release = this.state.latest ?? this.cache.latest;
+    if (!release || !isNewerVersion(release.version, this.state.installedVersion ?? this.state.currentVersion)) {
+      await this.check({ force: true, silent: false });
+      release = this.state.latest;
+      if (!release || !isNewerVersion(release.version, this.state.installedVersion ?? this.state.currentVersion)) {
+        return this.status();
+      }
+    }
+    if (!isTrustedReleaseUrl(release.downloadUrl, this.deps.repo)) {
+      this.deps.log(`拒绝不受信任的安装包下载地址：${release.downloadUrl}`);
+      this.setState({
+        phase: "error",
+        errorTitle: "安装包地址不受信任",
+        errorMessage: "仅允许从官方 GitHub Releases 下载更新。"
+      });
+      return this.status();
+    }
+    if (!isValidSha256(release.sha256)) {
+      this.deps.log(`发行清单缺少有效的 SHA-256 校验值：v${release.version}`);
+      this.setState({
+        phase: "error",
+        errorTitle: "缺少完整性校验信息",
+        errorMessage: "该版本的发布清单缺少 SHA-256 校验值，已取消安装。"
+      });
+      return this.status();
+    }
+    const stamp = this.now();
+    const stageDir = path10.join(this.updatesDir, `stage-${release.version}-${stamp}`);
+    const backupDir = path10.join(this.updatesDir, `backup-${stamp}`);
+    let backedUp = false;
+    this.deps.log(`开始下载并热更新 Agy Tasks：v${release.version}`);
+    this.reportProgress("downloading", 5, release);
+    try {
+      const archive = await this.downloadArchive(release, (pct) => this.reportProgress("downloading", pct, release));
+      this.reportProgress("verifying", 70, release);
+      const actualSha = createHash2("sha256").update(archive).digest("hex");
+      if (actualSha.toLowerCase() !== release.sha256.toLowerCase()) {
+        throw new Error(`安装包 SHA-256 校验失败（预期 ${release.sha256.slice(0, 12)}，实际 ${actualSha.slice(0, 12)}）`);
+      }
+      this.reportProgress("verifying", 80, release);
+      this.reportProgress("installing", 85, release);
+      await rm3(stageDir, { recursive: true, force: true });
+      await extractZip(archive, stageDir);
+      await this.validateExtractedPlugin(stageDir, release.version);
+      const alreadyInstalled = await exists2(path10.join(this.installDir, "plugin.json"));
+      if (alreadyInstalled) {
+        await rm3(backupDir, { recursive: true, force: true });
+        await mkdir5(path10.dirname(backupDir), { recursive: true });
+        await cp(this.installDir, backupDir, { recursive: true });
+        backedUp = true;
+        this.reportProgress("installing", 92, release);
+        await syncPluginDirectory(stageDir, this.installDir);
+      } else {
+        this.reportProgress("installing", 92, release);
+        const installed = await this.runPluginCli(["install", stageDir]);
+        if (!installed.ok) {
+          await syncPluginDirectory(stageDir, this.installDir);
+        }
+      }
+      await rm3(stageDir, { recursive: true, force: true }).catch(() => {
+      });
+      await rm3(backupDir, { recursive: true, force: true }).catch(() => {
+      });
+      const running = this.deps.runningCount();
+      this.deps.log(`Agy Tasks 已成功热更新至 v${release.version}（当前运行任务数：${running}）`);
+      this.setState({
+        phase: "done",
+        available: false,
+        installedVersion: release.version,
+        latest: release,
+        deferred: running > 0,
+        stage: void 0,
+        progress: 100,
+        errorTitle: void 0,
+        errorMessage: void 0
+      });
+      return this.status();
+    } catch (err) {
+      await rm3(stageDir, { recursive: true, force: true }).catch(() => {
+      });
+      if (backedUp && await exists2(backupDir)) {
+        await syncPluginDirectory(backupDir, this.installDir).catch((re) => this.deps.log(`回滚原插件目录失败：${re.message}`));
+        await rm3(backupDir, { recursive: true, force: true }).catch(() => {
+        });
+      }
+      const classified = classifyError(err, "更新安装失败");
+      this.deps.log(`热更新 v${release.version} 失败（已回滚并保留原版本）：${classified.message}`);
+      this.setState({
+        phase: "error",
+        available: true,
+        latest: release,
+        stage: void 0,
+        progress: void 0,
+        errorTitle: classified.title,
+        errorMessage: `${classified.message} 原版本已保留，可重试安装。`
+      });
+      return this.status();
+    }
+  }
+  /** 推送安装子阶段与进度百分比 */
+  reportProgress(stage, progress, latest) {
+    this.setState({
+      phase: "updating",
+      available: true,
+      latest,
+      stage,
+      progress: Math.max(0, Math.min(100, Math.round(progress))),
+      errorTitle: void 0,
+      errorMessage: void 0
+    });
+  }
+  /** 校验解压后的插件目录完整性与版本号一致性 */
+  async validateExtractedPlugin(dir2, expectedVersion) {
+    for (const rel of REQUIRED_FILES) {
+      if (!await exists2(path10.join(dir2, rel))) {
+        throw new Error(`安装包内容不完整，缺少 ${rel}`);
+      }
+    }
+    const manifest = JSON.parse(await readFile5(path10.join(dir2, "plugin.json"), "utf8"));
+    if (manifest.name !== "agy-tasks") throw new Error("安装包插件名称不匹配");
+    if (normalizeVersion(manifest.version ?? "") !== normalizeVersion(expectedVersion)) {
+      throw new Error(`安装包内版本号（${manifest.version ?? "未知"}）与目标版本（${expectedVersion}）不一致`);
+    }
+  }
+  /** 优先通过 GitHub Latest Download 获取 update.json，不存在时降级解析 Releases API */
+  async fetchLatestRelease() {
+    const manifestUrl = `https://github.com/${this.deps.repo}/releases/latest/download/update.json`;
+    const headers = { Accept: "application/json", "User-Agent": `agy-tasks/${this.state.currentVersion}` };
+    if (this.cache.etag) headers["If-None-Match"] = this.cache.etag;
+    const res = await this.fetchWithTimeout(manifestUrl, { headers, redirect: "follow" }, REQUEST_TIMEOUT_MS);
+    if (res.status === 304) {
+      this.deps.log("更新清单未变化（HTTP 304），复用本地缓存");
+      return { etag: res.headers.get("etag") ?? this.cache.etag };
+    }
+    if (res.ok) {
+      const json = await res.json();
+      const release = this.sanitizeRelease(json);
+      if (!release) throw new Error("更新清单格式无效，缺少版本号或校验值");
+      return { release, etag: res.headers.get("etag") ?? void 0 };
+    }
+    if (res.status !== 404) throw new Error(`获取更新清单失败（HTTP ${res.status}）`);
+    return this.fetchFromReleasesApi();
+  }
+  /** 降级从 GitHub Releases API 解析最新版本与 SHA256SUMS 附件 */
+  async fetchFromReleasesApi() {
+    const apiUrl = `https://api.github.com/repos/${this.deps.repo}/releases/latest`;
+    const res = await this.fetchWithTimeout(
+      apiUrl,
+      { headers: { Accept: "application/vnd.github+json", "User-Agent": `agy-tasks/${this.state.currentVersion}` }, redirect: "follow" },
+      REQUEST_TIMEOUT_MS
+    );
+    if (res.status === 404) return { release: void 0 };
+    if (!res.ok) throw new Error(`请求 GitHub Releases 失败（HTTP ${res.status}）`);
+    const data = await res.json();
+    const version = normalizeVersion(data.tag_name ?? "");
+    if (!version) return { release: void 0 };
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const zipAsset = assets.find((a) => a.name.toLowerCase().endsWith(".zip"));
+    if (!zipAsset) return { release: void 0 };
+    const sumAsset = assets.find((a) => a.name === "SHA256SUMS");
+    let sha256 = "";
+    if (sumAsset && isTrustedReleaseUrl(sumAsset.browser_download_url, this.deps.repo)) {
+      const sumRes = await this.fetchWithTimeout(sumAsset.browser_download_url, { redirect: "follow" }, REQUEST_TIMEOUT_MS);
+      if (sumRes.ok) sha256 = parseSha256Sums(await sumRes.text(), zipAsset.name);
+    }
+    const release = this.sanitizeRelease({
+      version,
+      assetName: zipAsset.name,
+      downloadUrl: zipAsset.browser_download_url,
+      sha256,
+      size: zipAsset.size,
+      releaseUrl: data.html_url || `https://github.com/${this.deps.repo}/releases/tag/v${version}`,
+      notes: data.body ?? "",
+      publishedAt: data.published_at
+    });
+    return { release, etag: res.headers.get("etag") ?? void 0 };
+  }
+  /** 流式下载安装包并按进度回报百分比（5% 到 65%） */
+  async downloadArchive(release, onProgress) {
+    const res = await this.fetchWithTimeout(
+      release.downloadUrl,
+      { headers: { "User-Agent": `agy-tasks/${this.state.currentVersion}` }, redirect: "follow" },
+      DOWNLOAD_TIMEOUT_MS
+    );
+    if (!res.ok) throw new Error(`下载安装包失败（HTTP ${res.status}）`);
+    if (res.url && !isTrustedReleaseUrl(res.url, this.deps.repo)) {
+      throw new Error("下载跳转到了不受信任的域名");
+    }
+    const total = Number(res.headers.get("content-length")) || release.size || 0;
+    if (!res.body) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      onProgress(65);
+      return buf;
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    let lastPct = 5;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      chunks.push(value);
+      received += value.byteLength;
+      if (total > 0) {
+        const pct = Math.min(64, 5 + Math.floor(received / total * 60));
+        if (pct >= lastPct + 3) {
+          lastPct = pct;
+          onProgress(pct);
+        }
+      }
+    }
+    onProgress(65);
+    return Buffer.concat(chunks);
+  }
+  /** 带超时控制的 HTTP 请求封装 */
+  async fetchWithTimeout(url, init, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      return await this.fetchImpl(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /** 校验并归一化远端版本清单字段 */
+  sanitizeRelease(raw) {
+    if (!raw || typeof raw !== "object") return void 0;
+    const r = raw;
+    const version = normalizeVersion(String(r.version ?? ""));
+    const downloadUrl = String(r.downloadUrl ?? "").trim();
+    if (!version || !downloadUrl || !isTrustedReleaseUrl(downloadUrl, this.deps.repo)) return void 0;
+    const assetName = String(r.assetName ?? "").trim() || `agy-tasks-v${version}.zip`;
+    const sha256 = String(r.sha256 ?? "").trim().toLowerCase();
+    const size2 = Number(r.size) || 0;
+    const releaseUrl = String(r.releaseUrl ?? "").trim() || `https://github.com/${this.deps.repo}/releases/tag/v${version}`;
+    const notes = summarizeReleaseNotes(String(r.notes ?? ""));
+    return {
+      version,
+      assetName,
+      downloadUrl,
+      sha256,
+      size: size2,
+      releaseUrl,
+      notes,
+      ...typeof r.publishedAt === "string" ? { publishedAt: r.publishedAt } : {},
+      ...typeof r.minHostVersion === "string" ? { minHostVersion: r.minHostVersion } : {}
+    };
+  }
+  /** 将更新状态缓存写入持久化存储 */
+  async persistCache() {
+    try {
+      await this.deps.kv.set(STORAGE_KEY, this.cache);
+    } catch (err) {
+      this.deps.log(`保存更新缓存失败：${err.message}`);
+    }
+  }
+  /** 合并状态字段并实时向前端广播最新状态 */
+  setState(patch) {
+    this.state = { ...this.state, ...patch };
+    this.deps.post("update", this.status());
+  }
+};
+
 // src/service/web.ts
 import { createHmac, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
-import { readFile as readFile5 } from "node:fs/promises";
+import { readFile as readFile6 } from "node:fs/promises";
 import { createServer } from "node:http";
 var PORT = Number(process.env.AGY_TASKS_PORT) || 4717;
 var TRIES = 10;
@@ -2410,7 +3094,7 @@ var Web = class {
       if (!this.same(cookie)) return void r.writeHead(403).end(note("请在 agy 里运行 /agy-tasks 打开任务看板。"));
       this.usedAt = Date.now();
       r.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-      return void r.writeHead(200).end(await readFile5(this.o.page));
+      return void r.writeHead(200).end(await readFile6(this.o.page));
     }
     if (q.method !== "POST" || url.pathname !== "/call") return void r.writeHead(404).end();
     if (q.headers.origin !== `http://${host}` || !String(q.headers["content-type"]).startsWith("application/json") || !this.same(cookie)) return void r.writeHead(403).end();
@@ -2462,29 +3146,38 @@ var WEB_IDLE = 15e4;
 var args = process.argv.slice(2);
 var stay = args.includes("--stay");
 var dir = args.find((a) => !a.startsWith("--")) || dataDir();
-var logFile = path9.join(dir, "daemon.log");
+var logFile = path11.join(dir, "daemon.log");
 var log = (m) => void appendFile(logFile, `${(/* @__PURE__ */ new Date()).toISOString()} ${m.replace(/\s+/g, " ").slice(0, 500)}
 `).catch(() => {
 });
 process.on("uncaughtException", (e) => log("异常：" + (e.stack ?? e.message)));
 process.on("unhandledRejection", (e) => log("异常：" + (e?.stack ?? String(e))));
-await mkdir4(dir, { recursive: true });
-if ((await stat6(logFile).catch(() => null))?.size > 1 << 20) await rm3(logFile, { force: true });
+await mkdir6(dir, { recursive: true });
+if ((await stat6(logFile).catch(() => null))?.size > 1 << 20) await rm4(logFile, { force: true });
 var token = Buffer.from(await secret(dir));
-var kv = fileKV(path9.join(dir, "data"));
+var kv = fileKV(path11.join(dir, "data"));
 var feed = new Feed();
 var store = new Store(kv, log);
 var s = new Service({ store, connect, dir, log, post: (event, payload) => feed.push(event, payload) });
+var updater = new Updater({
+  currentVersion: "1.1.0",
+  repo: "dadadedahuamao/agy-tasks",
+  dataDir: dir,
+  kv,
+  runningCount: () => s.running,
+  post: (event, payload) => feed.push(event, payload),
+  log
+});
 var saving;
 var api = makeApi(s, feed, (ui) => {
   clearTimeout(saving);
   saving = setTimeout(() => void kv.set("ui", ui).catch((e) => log("保存界面状态失败：" + e.message)), 500);
-});
+}, updater);
 var sockets = /* @__PURE__ */ new Set();
 var polled = 0;
 var web = new Web({
   key: token.toString(),
-  page: path9.join(path9.dirname(process.argv[1]), "board.html"),
+  page: path11.join(path11.dirname(process.argv[1]), "board.html"),
   log,
   call: async (method, params) => {
     if (method === "events") polled = Date.now();
@@ -2521,7 +3214,7 @@ var server = createServer2((socket) => {
       if (given.length !== token.length || !timingSafeEqual2(given, token)) return void socket.destroy();
       known = true;
       sockets.add(socket);
-      return send({ hello: { version: "1.0.6", busy: s.running > 0 } });
+      return send({ hello: { version: "1.1.0", busy: s.running > 0 } });
     }
     if (m.method === "quit") {
       if (s.running) return send({ id: m.id, error: { message: "正在执行任务", code: "conflict" } });
@@ -2552,10 +3245,10 @@ if (process.platform !== "win32") {
   const { connect: dial } = await import("node:net");
   const live = await new Promise((ok) => dial(address).on("connect", () => ok(true)).on("error", () => ok(false)));
   if (live) process.exit(0);
-  await rm3(address, { force: true });
+  await rm4(address, { force: true });
 }
 server.listen(address, () => {
-  log(`启动 ${"1.0.6"}，进程 ${process.pid}`);
+  log(`启动 ${"1.1.0"}，进程 ${process.pid}`);
   if (stay) {
     console.log("看板的后台已启动。关闭 agy 后任务会继续执行，按 Ctrl + C 停止。");
     void openWeb(args.includes("--quiet")).then((o) => console.log("网页地址：" + (o.link ?? o.url)), (e) => console.log(e.message));
@@ -2563,13 +3256,19 @@ server.listen(address, () => {
   ready = (async () => {
     s.ui = await kv.get("ui").catch(() => null) ?? {};
     await s.init(args.includes("--resume"));
+    await updater.init();
   })();
+  const initCheck = setTimeout(() => void ready.then(() => updater.maybeAutoCheck()).catch((e) => log("首次检测更新异常：" + e.message)), UPDATE_INITIAL_DELAY_MS);
+  initCheck.unref?.();
 });
 for (const sig2 of ["SIGINT", "SIGTERM"]) process.on(sig2, () => void quit());
 var tick = 0;
 setInterval(() => {
   tick++;
   if (Date.now() - polled < 15e3 || sockets.size && tick % 8 === 0) void s.look();
+  if (tick % 75 === 0) {
+    void ready.then(() => updater.maybeAutoCheck()).catch((e) => log("定时检测更新异常：" + e.message));
+  }
   if (tick % 900 === 0) {
     s.sweep();
     void s.cleanImages();

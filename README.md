@@ -4,7 +4,7 @@
   <p><strong>面向 Antigravity 客户端与 <code>agy</code> 命令行的跨项目任务看板插件</strong></p>
   <p>客户端整页与会话侧栏联动、<code>/agy-tasks</code> 本地安全网页、Gemini 模型与推理强度、4 档权限控制、等你处理收件箱、Git Worktree 隔离、单实例常驻后台与终端互斥同步</p>
   <p>
-    <a href="https://github.com/dadadedahuamao/agy-tasks"><img src="https://img.shields.io/badge/Version-v1.0.0-2563eb" height="20" alt="Version v1.0.0" /></a>
+    <a href="https://github.com/dadadedahuamao/agy-tasks"><img src="https://img.shields.io/badge/Version-v1.1.0-2563eb" height="20" alt="Version v1.1.0" /></a>
     <img src="https://img.shields.io/badge/Antigravity-App%20%2B%20agy%20CLI-0f172a" height="20" alt="Antigravity App + agy CLI" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933" height="20" alt="Node.js >= 20" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-475569" height="20" alt="Platform" />
@@ -294,6 +294,18 @@ npm run check
 ---
 
 ## 更新日志
+
+### v1.1.0
+
+**新增功能**
+- 支持每 2 小时后台静默自动检查更新（首次打开延迟 10 秒检测，失败 10 分钟后自动重试），采用条件请求与本地缓存减少流量。
+- 支持顶栏下拉按钮蓝点、下拉菜单「有新版本」提示与关于页详情三级轻量提醒。
+- 支持一键下载官方发行包、校验 SHA-256 完整性并执行运行中热更新（失败自动回滚保留原版本），兼容原有源码安装用户且完整保留 `~/.agy-tasks` 任务数据与配置。
+- 新增三端统一版本一致性校验脚本、发行包打包流程与 GitHub Releases 自动发布流水线。
+
+**界面优化**
+- 重新设计「关于任务看板」弹窗，采用浅色/深色自适应山湖插画、简洁布局与独立更新操作按钮。
+- 移除版本号复制按钮，保留「问题与建议」本地编辑、预览、复制与 GitHub Issue 预填流程，并保留网页版主题切换入口。
 
 ### main 最新改动（v1.0.0 之后）
 

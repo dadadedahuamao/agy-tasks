@@ -1,0 +1,57 @@
+name: Release Agy Tasks
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发行版本号标签（例如 v1.1.0）'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查、构建与测试
+        run: |
+          npm run typecheck
+          npm run build
+          npm test
+
+      - name: 校验版本一致性并生成发行包
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: node scripts/release.mjs --tag "$RELEASE_TAG"
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "错误：Release $RELEASE_TAG 已存在，禁止覆盖已发布版本" >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" \
+            release-artifacts/*.zip \
+            release-artifacts/update.json \
+            release-artifacts/SHA256SUMS \
+            --title "Agy Tasks $RELEASE_TAG" \
+            --notes-file release-artifacts/release-notes.md
