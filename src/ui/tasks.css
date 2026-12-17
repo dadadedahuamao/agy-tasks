@@ -2300,6 +2300,73 @@
   color: var(--ink-3);
   font-size: 12px;
 }
+.ot .note-card {
+  margin-top: 14px;
+  border-radius: var(--r-l);
+  background: var(--well);
+  overflow: hidden;
+}
+.ot .note-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px 11px 15px;
+}
+.ot .note-row + .note-row {
+  border-top: 1px solid var(--line);
+}
+.ot .note-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.4;
+}
+.ot .note-sub {
+  display: block;
+  margin-top: 1px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ot .modal-switch {
+  margin-top: 14px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  background: var(--well);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ot .sw {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 99px;
+  background: var(--line-3);
+  flex: none;
+  transition: background 0.18s var(--ease);
+}
+.ot .sw[aria-checked="true"] {
+  background: var(--primary);
+}
+.ot .sw-knob {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--on-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transform: translateX(0);
+  transition: transform 0.18s var(--ease);
+}
+.ot .sw[aria-checked="false"] .sw-knob {
+  background: #ffffff;
+}
+.ot .sw[aria-checked="true"] .sw-knob {
+  transform: translateX(16px);
+}
 
 /* 日历 */
 .ot .cal {

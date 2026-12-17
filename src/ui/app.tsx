@@ -1,7 +1,7 @@
 import { Help } from './help.tsx'
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { Decision, Folder, Meta, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
+import type { Decision, Folder, Meta, Settings, Snapshot, Status, Task, TaskInput, TaskView } from '../shared/types.ts'
 import { code, dayKey, monday, recentProjects } from '../shared/util.ts'
 import { type Anchor, Icon, rectOf, surfaceOpen } from './base.tsx'
 import { Archive, Drawer, type Tab, useDetail } from './drawer.tsx'
@@ -68,7 +68,8 @@ export interface Actions {
   dropProject(id: string): void
   theme(v: Theme): void
   sure(type: ConfirmType, t: TaskView): void
-  policy(days: number): void
+  /** 保存归档设置，支持部分字段增量更新 */
+  policy(settings: Partial<Settings>, opts?: { close?: boolean; toast?: string }): void
 }
 export type View = 'board' | 'list' | 'timeline' | 'inbox'
 export type Theme = 'auto' | 'light' | 'dark'
@@ -167,8 +168,15 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const say = (text: string, undo?: string) => setToast({ text, undo, k: Math.random() })
   const fail = (e: unknown) => setToast({ text: messageOf(e), bad: true, k: Math.random() })
   const put = (t: TaskView) => setTasks((l) => (l.some((o) => o.id === t.id) ? l.map((o) => (o.id === t.id ? t : o)) : [...l, t]))
+  /** 合并并刷新后台元数据，兼容旧版本缺失 archiveChatWithTask 字段 */
   const applyMeta = (m: Partial<Meta>) => {
-    Object.assign(db, m)
+    const nextSettings: Settings = m.settings
+      ? {
+          autoArchiveDays: typeof m.settings.autoArchiveDays === 'number' ? m.settings.autoArchiveDays : db.settings.autoArchiveDays,
+          archiveChatWithTask: typeof m.settings.archiveChatWithTask === 'boolean' ? m.settings.archiveChatWithTask : true
+        }
+      : db.settings
+    Object.assign(db, m, { settings: nextSettings })
     repaint((n) => n + 1)
   }
 
@@ -445,11 +453,11 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         say(type === 'stop' ? '任务已停止' : type === 'tidy' ? '工作树已删除' : '任务已删除')
       })
     },
-    policy: (days) =>
+    policy: (settings, opts) =>
       void act(async () => {
-        applyMeta({ settings: await api.request('settings.save', { autoArchiveDays: days }) })
-        openModal(null)
-        say('归档设置已保存')
+        applyMeta({ settings: await api.request('settings.save', settings) })
+        if (opts?.close !== false) openModal(null)
+        say(opts?.toast ?? '归档设置已保存')
       })
   }
   const undo = (token: string) => {

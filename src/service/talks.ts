@@ -12,6 +12,32 @@ export interface Talks {
   busy(id: string): Promise<boolean>
   /** 在新的终端窗口里继续会话 */
   show(id: string, cwd: string): Promise<void>
+  /** 调用 Antigravity ConversationService 归档指定会话，环境未提供服务地址时返回 false */
+  archive?(id: string): Promise<boolean>
+  /** 调用 Antigravity ConversationService 取消归档指定会话，环境未提供服务地址时返回 false */
+  unarchive?(id: string): Promise<boolean>
+}
+
+/** 通过 Antigravity ConversationService 更新会话的归档标记 */
+async function setConversationArchived(id: string, archived: boolean): Promise<boolean> {
+  const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim()
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim()
+  if (!addr || !csrf) return false
+  const res = await fetch(`http://${addr}/product.v1.ConversationService/UpdateConversation`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Connect-Protocol-Version': '1',
+      'x-antigravity-csrf-token': csrf
+    },
+    body: JSON.stringify({ conversationId: id, annotations: { archived } }),
+    signal: AbortSignal.timeout(1e4)
+  })
+  if (!res.ok) {
+    const body = (await res.text().catch(() => '')).trim().slice(0, 200)
+    throw new Error(`HTTP ${res.status}${body ? `：${body}` : ''}`)
+  }
+  return true
 }
 export const geminiDir = () => process.env.AGY_TASKS_GEMINI || path.join(os.homedir(), '.gemini')
 const file = (id: string) => path.join(geminiDir(), 'antigravity-cli', 'conversations', id + '.db')
@@ -54,5 +80,7 @@ export const talks: Talks = {
         return
       }
     throw new Error(`没有找到终端程序。可以自己运行：agy --conversation ${id}`)
-  }
+  },
+  archive: (id) => setConversationArchived(id, true),
+  unarchive: (id) => setConversationArchived(id, false)
 }

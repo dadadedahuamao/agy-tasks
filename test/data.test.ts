@@ -28,7 +28,7 @@ test('任务写入文件后能完整读回，归档任务合并存放', async ()
   a.put(make(1))
   a.put(make(2, { archivedAt: 5 }))
   a.put(make(3, { archivedAt: 5 }), true)
-  a.settings = { autoArchiveDays: 3 }
+  a.settings = { autoArchiveDays: 3, archiveChatWithTask: true }
   a.folders = ['/w']
   a.saveMeta()
   await a.flush()

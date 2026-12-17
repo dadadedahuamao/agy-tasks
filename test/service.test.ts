@@ -3,7 +3,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { DAY } from '../src/shared/util.ts'
-import { git, memory, repo, setup, until } from './helpers.ts'
+import { git, memory, repo, setup, until, wait } from './helpers.ts'
 
 test('读取项目、目录和模型，不留下多余的会话', async () => {
   const { s, world, sent, store } = await setup()
@@ -365,4 +365,50 @@ test('图片随说明一起发送，并按顺序编号', async () => {
   const { prompt: input } = sent('session/prompt')[0]
   assert.match(input[0].text, /任务图片：图片 1\n[\s\S]*1\. 与图片一致（见图片 2）/)
   assert.deepEqual(input.slice(1).map((x: any) => [x.type, x.mimeType, x.data]), [['image', 'image/png', 'eA=='], ['image', 'image/png', 'eA==']])
+})
+
+test('同步归档会话默认开启，兼容旧配置，且联动 Antigravity 会话归档与取消归档', async () => {
+  const kv = memory(new Map([['meta', { version: 1, nextNo: 1, settings: { autoArchiveDays: 7 } }]]))
+  const { s, store, go, clock, archivedOps } = await setup({ kv })
+  assert.deepEqual(store.settings, { autoArchiveDays: 7, archiveChatWithTask: true })
+
+  const t = await go('x')
+  await until(() => t.status === 'pending')
+  const thread = t.run!.thread!
+  s.accept(t.id)
+
+  // 手动归档与撤销归档
+  const { undo } = s.archive(t.id)
+  await wait()
+  assert.deepEqual(archivedOps, [['archive', thread]])
+
+  s.undo(undo)
+  await wait()
+  assert.deepEqual(archivedOps, [
+    ['archive', thread],
+    ['unarchive', thread]
+  ])
+
+  // 到期自动归档与手动恢复
+  archivedOps.length = 0
+  clock.t += 8 * DAY
+  s.sweep()
+  await wait()
+  assert.deepEqual(archivedOps, [['archive', thread]])
+
+  s.restore(t.id)
+  await wait()
+  assert.deepEqual(archivedOps, [
+    ['archive', thread],
+    ['unarchive', thread]
+  ])
+
+  // 关闭开关后归档与恢复均不联动会话
+  archivedOps.length = 0
+  const saved = s.saveSettings({ archiveChatWithTask: false })
+  assert.deepEqual(saved, { autoArchiveDays: 7, archiveChatWithTask: false })
+  s.archive(t.id)
+  s.restore(t.id)
+  await wait()
+  assert.deepEqual(archivedOps, [])
 })

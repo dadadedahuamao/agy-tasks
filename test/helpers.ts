@@ -50,10 +50,20 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
   const links: string[] = []
   /** 会话文件的写入时间，以及是否在终端里打开着 */
   const files = new Map<string, { at: number; open: boolean }>()
+  /** 会话归档与取消归档记录 */
+  const archivedOps: [string, string][] = []
   const talks: Talks = {
     stamp: async (id) => files.get(id) ?? { at: 1, open: false },
     busy: async (id) => !!files.get(id)?.open,
-    show: async (id, cwd) => void links.push(`${id} ${cwd}`)
+    show: async (id, cwd) => void links.push(`${id} ${cwd}`),
+    archive: async (id) => {
+      archivedOps.push(['archive', id])
+      return true
+    },
+    unarchive: async (id) => {
+      archivedOps.push(['unarchive', id])
+      return true
+    }
   }
   const store = new Store(kv)
   const s = new Service({ store, dir, connect: connectTo(world), pace: 0.02, now: () => clock.t, post: (e, p) => posts.push([e, p]), talks, outer: async () => o.outer ?? [], reveal: async (f) => void links.push(f) })
@@ -71,5 +81,5 @@ export async function setup(o: { kv?: ReturnType<typeof memory>; world?: any; di
     return task(r.task.id)
   }
   const sent = (m: string) => world.log.filter((x: any[]) => x[0] === m).map((x: any[]) => x[1])
-  return { s, store, kv, dir, world, clock, posts, links, files, input, task, go, sent }
+  return { s, store, kv, dir, world, clock, posts, links, files, archivedOps, input, task, go, sent }
 }

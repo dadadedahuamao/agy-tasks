@@ -59,7 +59,11 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
       saveUi(s.ui)
       return null
     },
-    'settings.save': (p) => s.saveSettings(p.autoArchiveDays),
+    'settings.save': (p) =>
+      s.saveSettings({
+        ...(typeof p.autoArchiveDays === 'number' ? { autoArchiveDays: p.autoArchiveDays } : {}),
+        ...(typeof p.archiveChatWithTask === 'boolean' ? { archiveChatWithTask: p.archiveChatWithTask } : {})
+      }),
     'task.save': async ({ where: at, ...p }) => {
       const r = await s.save(p as TaskInput)
       // 保存后页面可能马上关闭，来不及报告弹窗已经收起。不清掉的话，再打开时会把同一个任务又填一遍

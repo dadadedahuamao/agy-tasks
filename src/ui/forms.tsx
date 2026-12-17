@@ -495,8 +495,20 @@ export const CONFIRM: Record<ConfirmType, { title: string; text: string; ok: str
   delete: { title: '删除任务', text: '任务和它的执行记录会被永久删除，无法恢复。项目文件、工作树和 agy 里的会话不受影响。', ok: '删除任务', cls: 'danger-fill' },
   tidy: { title: '删除工作树', text: '会删除看板为这个任务新建的工作树目录，分支和已经提交的内容仍然保留。如果里面还有没提交的改动，会保留目录并提示你。', ok: '删除工作树', cls: 'danger-fill' }
 }
+/** 通用操作确认弹窗，移入归档与恢复任务时按同步归档会话配置动态提示 */
 export function Confirm({ type, t, x }: { type: ConfirmType; t: TaskView; x: Actions }) {
   const c = CONFIRM[type]
+  const syncChat = db.settings.archiveChatWithTask !== false
+  const bodyText =
+    type === 'move'
+      ? syncChat
+        ? '任务会从看板隐藏，并同步归档对应会话。执行记录和会话关联都会保留，随时可以恢复。'
+        : '任务会从看板隐藏，对应会话保持原状。执行记录和会话关联都会保留，随时可以恢复。'
+      : type === 'restore'
+        ? syncChat
+          ? '任务会重新显示在「已完成」列，并同步取消归档对应会话，保留原来的执行记录。'
+          : '任务会重新显示在「已完成」列，对应会话保持原状，保留原来的执行记录。'
+        : c.text
   const foot = (
     <>
       <span class="grow" />
@@ -513,7 +525,7 @@ export function Confirm({ type, t, x }: { type: ConfirmType; t: TaskView; x: Act
       <p style={{ color: 'var(--ink)', fontWeight: 600, marginBottom: '4px' }}>{t.title}</p>
       <p>
         {type === 'delete' && (t.status === 'running' || t.run?.request) && !t.run?.outside ? '正在进行的执行会先停下。' : ''}
-        {c.text}
+        {bodyText}
       </p>
     </Modal>
   )
@@ -569,15 +581,17 @@ const DAYS = [
   { id: 30, name: '完成 30 天后' },
   { id: 0, name: '从不自动归档' }
 ]
+/** 归档设置弹窗，统一配置自动归档周期与同步归档会话开关 */
 export function Policy({ x }: { x: Actions }) {
   const [v, set] = useState(db.settings.autoArchiveDays)
+  const [syncChat, setSyncChat] = useState(db.settings.archiveChatWithTask !== false)
   const foot = (
     <>
       <span class="grow" />
       <button class="btn" onClick={x.closeModal}>
         取消
       </button>
-      <button class="btn primary" disabled={x.busy} onClick={() => x.policy(v)}>
+      <button class="btn primary" disabled={x.busy} onClick={() => x.policy({ autoArchiveDays: v, archiveChatWithTask: syncChat })}>
         保存设置
       </button>
     </>
@@ -587,6 +601,23 @@ export function Policy({ x }: { x: Actions }) {
       <div class="fld">
         <span class="lb">自动归档已完成的任务</span>
         <Picker label="自动归档" value={v} onChange={set} options={DAYS} />
+      </div>
+      <div class="modal-switch">
+        <div class="grow">
+          <div class="note-title">同步归档会话</div>
+          <span class="note-sub">开启后，归档或恢复任务时对应会话自动跟随</span>
+        </div>
+        <button
+          type="button"
+          class="sw"
+          role="switch"
+          aria-checked={syncChat}
+          aria-label="同步归档会话"
+          disabled={x.busy}
+          onClick={() => setSyncChat((o) => !o)}
+        >
+          <span class="sw-knob" />
+        </button>
       </div>
       <p style={{ marginTop: '12px' }}>归档后从看板隐藏，任务详情和会话关联都会保留，随时可以恢复。</p>
     </Modal>

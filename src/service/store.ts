@@ -15,7 +15,7 @@ const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v))
 
 export class Store {
   tasks = new Map<string, Task>()
-  settings: Settings = { autoArchiveDays: 7 }
+  settings: Settings = { autoArchiveDays: 7, archiveChatWithTask: true }
   /** 添加到看板的文件夹 */
   folders: string[] = []
   /** 从看板移除的客户端项目 */
@@ -43,7 +43,12 @@ export class Store {
   async load() {
     const meta = ((await this.kv.get('meta')) ?? {}) as { version?: number; nextNo?: number; settings?: Settings; folders?: string[]; hidden?: string[]; probe?: string; first?: Store['first'] }
     if ((meta.version ?? VERSION) > VERSION) this.readOnly = true
-    if (meta.settings) this.settings = { ...this.settings, ...meta.settings }
+    if (meta.settings) {
+      this.settings = {
+        autoArchiveDays: typeof meta.settings.autoArchiveDays === 'number' ? meta.settings.autoArchiveDays : this.settings.autoArchiveDays,
+        archiveChatWithTask: typeof meta.settings.archiveChatWithTask === 'boolean' ? meta.settings.archiveChatWithTask : true
+      }
+    }
     this.folders = meta.folders ?? []
     this.hidden = meta.hidden ?? []
     this.probe = meta.probe

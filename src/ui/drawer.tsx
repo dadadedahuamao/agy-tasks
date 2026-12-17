@@ -540,14 +540,21 @@ export function Drawer({ t, d, tab, setTab, x }: { t: TaskView; d: TaskDetail | 
   )
 }
 
+/** 任务归档抽屉，展示归档策略、同步归档会话开关及已归档任务列表 */
 export function Archive({ list, x }: { list: TaskView[]; x: Actions }) {
   const ref = useRef<HTMLElement>(null)
   useSurface(ref, x.close)
   const [q, setQ] = useState('')
   const days = db.settings.autoArchiveDays
+  const syncChat = db.settings.archiveChatWithTask !== false
   const doneAt = (t: TaskView) => t.doneAt ?? t.updatedAt
   const items = list.filter((t) => has(t, q)).sort((a, b) => dayKey(doneAt(b)).localeCompare(dayKey(doneAt(a))) || doneAt(b) - doneAt(a))
   const groups = [...new Set(items.map((t) => dayKey(doneAt(t))))]
+  /** 切换同步归档会话开关并即时保存 */
+  const toggleSyncChat = () => {
+    const next = !syncChat
+    x.policy({ archiveChatWithTask: next }, { close: false, toast: next ? '已开启「同步归档会话」' : '已关闭「同步归档会话」' })
+  }
   return (
     <div class="layer">
       <div class="scrim clear" onClick={x.close} />
@@ -565,13 +572,33 @@ export function Archive({ list, x }: { list: TaskView[]; x: Actions }) {
             <Icon n="search" />
             <input placeholder="搜索归档任务" aria-label="搜索归档任务" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
           </div>
-          <div class="note">
-            <div class="grow">
-              自动归档<span>{days ? `完成 ${days} 天后移入归档` : '已关闭'}</span>
+          <div class="note-card">
+            <div class="note-row">
+              <div class="grow">
+                <div class="note-title">自动归档</div>
+                <span class="note-sub">{days ? `完成 ${days} 天后移入归档` : '已关闭'}</span>
+              </div>
+              <button class="btn sm" onClick={() => x.modal({ type: 'policy' })}>
+                设置
+              </button>
             </div>
-            <button class="btn sm" onClick={() => x.modal({ type: 'policy' })}>
-              设置
-            </button>
+            <div class="note-row">
+              <div class="grow">
+                <div class="note-title">同步归档会话</div>
+                <span class="note-sub">{syncChat ? '归档或恢复任务时，对应会话同步跟随' : '仅归档或恢复任务，对应会话保持原状'}</span>
+              </div>
+              <button
+                type="button"
+                class="sw"
+                role="switch"
+                aria-checked={syncChat}
+                aria-label="同步归档会话"
+                disabled={x.busy}
+                onClick={toggleSyncChat}
+              >
+                <span class="sw-knob" />
+              </button>
+            </div>
           </div>
           {groups.map((g) => (
             <div class="sec" key={g}>
