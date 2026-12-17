@@ -14,7 +14,7 @@ import { type Api, db, defaultsSummary, env } from './env.ts'
 import { bindImages, upload } from './images.tsx'
 import { ChatModal, Confirm, CONFIRM, type ConfirmType, DefaultsModal, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { FolderPicker } from './folders.tsx'
-import { FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
+import { FilterPop, PrioPop, QuickPop, TaskMenu } from './menus.tsx'
 import { type BatchSelect, Board, EMPTY, type Filter, Inbox, List, matches, Timeline } from './views.tsx'
 
 export type ModalState =
@@ -25,7 +25,7 @@ export type ModalState =
   | { type: 'deleteMany'; ids: string[] }
   | { type: 'policy' | 'about' | 'feedback' | 'folder' | 'prompt' | 'defaults' }
 export interface PopState {
-  type: 'project' | 'filter' | 'quick' | 'menu' | 'priority' | 'help'
+  type: 'filter' | 'quick' | 'menu' | 'priority' | 'help'
   anchor: Anchor
   id?: string
   inDrawer?: boolean
@@ -682,8 +682,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const deleteTargets = modal?.type === 'deleteMany' ? modal.ids.flatMap((id) => byId(id) ?? []) : []
   const pt = byId(pop?.id)
   const chatDetail = useDetail(api, t && modal?.type === 'chat' ? t : null)
-  const extra = f.status.length + f.priority.length + (f.updated ? 1 : 0)
-  const pName = f.project.length ? (db.projects.find((p) => p.id === f.project[0])?.name ?? '项目已移除') : '全部项目'
+  const extra = f.project.length + f.status.length + f.priority.length + (f.updated ? 1 : 0)
+  const pName = f.project.length ? (db.projects.find((p) => p.id === f.project[0])?.name ?? '项目已移除') : ''
   const inbox = view === 'inbox'
   const scoped = live.filter((t) => !f.project.length || f.project.includes(t.projectId))
   const asking = scoped.filter((t) => t.status === 'pending').length
@@ -725,7 +725,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           </button>
         )}
       </div>
-      <button class={'btn ghost' + (extra ? ' on' : '')} data-k="filter" aria-haspopup="menu" title="筛选" onClick={(e) => setPop({ type: 'filter', anchor: rectOf(e) })}>
+      <button class={'btn ghost' + (extra ? ' on' : '')} data-k="filter" aria-haspopup="menu" title={pName ? `筛选（项目：${pName}）` : '筛选'} onClick={(e) => setPop({ type: 'filter', anchor: rectOf(e) })}>
         <Icon n="list-filter" s />
         <span class="tx">筛选</span>
         {extra > 0 && <span class="num">{extra}</span>}
@@ -793,12 +793,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
                 {hasUpdate && <i class="update-dot" aria-hidden="true" />}
               </button>
             </div>
-            {usable ? (
-              <button class="scope" data-k="project" aria-haspopup="menu" aria-label={`当前项目：${pName}`} onClick={(e) => setPop({ type: 'project', anchor: rectOf(e) })}>
-                <span class="trunc">{pName}</span>
-                <Icon n="chevron-down" s />
-              </button>
-            ) : heading && <span class="dim">{heading}</span>}
+            {!usable && heading && <span class="dim">{heading}</span>}
           </div>
           {usable && tools()}
           <div class="acts">
@@ -924,8 +919,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {modal?.type === 'defaults' && <DefaultsModal x={x} />}
       {modal?.type === 'policy' && <Policy x={x} />}
       {modal?.type === 'folder' && <FolderPicker api={api} x={x} />}
-      {pop?.type === 'project' && <ProjectPop f={f} setF={setF} p={pop} all={live} x={x} />}
-      {pop?.type === 'filter' && <FilterPop f={f} setF={setF} p={pop} x={x} />}
+      {pop?.type === 'filter' && <FilterPop f={f} setF={setF} p={pop} all={live} x={x} />}
       {pop?.type === 'quick' && <QuickPop p={pop} x={x} />}
       {pt && pop?.type === 'menu' && <TaskMenu t={pt} p={pop} x={x} />}
       {pt && pop?.type === 'priority' && <PrioPop key="prio" t={pt} p={pop} x={x} />}

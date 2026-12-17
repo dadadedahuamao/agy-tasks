@@ -328,25 +328,6 @@
   font-size: 19px;
   line-height: 28px;
 }
-.ot .scope {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 230px;
-  height: 34px;
-  margin-left: -8px;
-  padding: 0 8px;
-  border-radius: 8px;
-  flex: none;
-}
-.ot .scope:hover,
-.ot .scope[aria-expanded="true"] {
-  background: var(--hover);
-}
-.ot .scope svg.i {
-  color: var(--ink-3);
-  margin-top: 2px;
-}
 .ot .top .acts {
   display: flex;
   align-items: center;
@@ -1377,6 +1358,45 @@
   color: var(--ink-3);
   font-size: 12px;
   margin-bottom: 7px;
+}
+.ot .fgroup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.ot .fgroup-head p {
+  margin-bottom: 0;
+}
+.ot .fgroup-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  margin-right: -6px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+  transition: background 0.12s, color 0.12s;
+}
+.ot .fgroup-act:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ot .fproj-search {
+  margin: 0 -4px 4px;
+  padding: 2px 8px 6px;
+}
+.ot .fproj-list {
+  margin: 0 -4px;
+  max-height: 176px;
+  overflow-y: auto;
+}
+.ot .fproj-drop {
+  margin: 4px -4px 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
 }
 .ot .opts {
   display: flex;
@@ -2579,11 +2599,6 @@
   gap: 8px;
   padding: 12px 16px 10px;
 }
-.ot.w-s .scope {
-  max-width: none;
-  min-width: 0;
-  flex: 0 1 auto;
-}
 .ot.w-s .top .acts {
   margin-left: auto;
 }
@@ -3072,8 +3087,6 @@ html:not(.dark) .ot:not(.dark) :is(.modal.help,.pop:has(.help-menu)) {
 }
 
 .ot .board-heading { min-width: 122px; max-width: min(230px, 24%); margin-right: 10px; }
-.ot .board-heading .scope { max-width: calc(100% + 8px); height: 23px; color: var(--ink-3); }
-.ot .board-heading .scope svg { flex: none; }
 .ot .top .acts { margin-left: auto; }
 .ot.w-s .board-heading { max-width: calc(100% - 162px); margin-right: 0; }
 

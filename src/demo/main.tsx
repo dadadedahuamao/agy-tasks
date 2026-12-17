@@ -358,7 +358,7 @@ function play(c: Stage) {
     '53': () => c.setF({ project: ['data-report'] }),
     '54': () => {
       c.setF({ project: ['shop-web'] })
-      later(() => c.setPop({ type: 'project', anchor: at('[data-k=project]') }))
+      later(() => c.setPop({ type: 'filter', anchor: at('[data-k=filter]') }))
     },
     '61': () => c.setModal({ type: 'prompt' }),
     '62': () => c.setModal({ type: 'defaults' }),

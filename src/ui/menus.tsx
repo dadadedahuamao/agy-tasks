@@ -13,38 +13,7 @@ interface FilterProps {
   p: PopState
   x: Actions
 }
-export function ProjectPop({ f, setF, p, all, x }: FilterProps & { all: TaskView[] }) {
-  const [q, setQ] = useState('')
-  const set = (project: string[]) => {
-    setF({ project })
-    x.closePop()
-  }
-  const items = db.projects.filter((o) => o.name.toLowerCase().includes(q.trim().toLowerCase()))
-  return (
-    <Pop anchor={p.anchor} width={248} label="项目筛选" onClose={x.closePop}>
-      <div class="msearch">
-        <Icon n="search" s />
-        <input placeholder="搜索项目" aria-label="搜索项目" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
-      </div>
-      {!q && (
-        <MI icon="layers" on={!f.project.length} onClick={() => set([])}>
-          全部项目
-        </MI>
-      )}
-      {items.map((o) => (
-        <MI key={o.id} icon="folder" sub={f.project.includes(o.id) ? 0 : all.filter((t) => t.projectId === o.id).length} on={f.project.includes(o.id)} onClick={() => set([o.id])}>
-          {o.name}
-        </MI>
-      ))}
-      {!items.length && <div class="mh">没有匹配的项目</div>}
-      <div class="sep" />
-      <MI icon="folder-plus" onClick={() => x.modal({ type: 'folder' })}>
-        添加项目
-      </MI>
-      {f.project[0] && <DropProject id={f.project[0]} all={all} x={x} />}
-    </Pop>
-  )
-}
+/** 渲染多选条件按钮组 */
 function Group<T extends string>({ name, value, opts, onChange }: { name: string; value: T[]; opts: [T, string][]; onChange: (v: T[]) => void }) {
   return (
     <div class="fgroup">
@@ -60,9 +29,49 @@ function Group<T extends string>({ name, value, opts, onChange }: { name: string
   )
 }
 const UPDATED: [number, string][] = [[0, '不限'], [1, '今天'], [7, '最近 7 天'], [30, '最近 30 天']]
-export function FilterPop({ f, setF, p, x }: FilterProps) {
+/** 渲染筛选弹窗，统一提供项目筛选、项目增删以及状态、优先级与更新时间筛选 */
+export function FilterPop({ f, setF, p, all, x }: FilterProps & { all: TaskView[] }) {
+  const [q, setQ] = useState('')
+  const items = db.projects.filter((o) => o.name.toLowerCase().includes(q.trim().toLowerCase()))
+  const toggleProject = (id: string) => {
+    setF({ project: f.project.includes(id) ? [] : [id] })
+  }
   return (
-    <Pop anchor={p.anchor} align="end" width={332} label="更多筛选" onClose={x.closePop}>
+    <Pop anchor={p.anchor} align="end" width={332} label="筛选" onClose={x.closePop}>
+      <div class="fgroup">
+        <div class="fgroup-head">
+          <p>项目</p>
+          <button type="button" class="fgroup-act" onClick={() => x.modal({ type: 'folder' })}>
+            <Icon n="folder-plus" s />
+            <span>添加项目</span>
+          </button>
+        </div>
+        {db.projects.length > 4 && (
+          <div class="msearch fproj-search">
+            <Icon n="search" s />
+            <input placeholder="搜索项目" aria-label="搜索项目" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+          </div>
+        )}
+        <div class="fproj-list">
+          {!q && (
+            <MI icon="layers" on={!f.project.length} onClick={() => setF({ project: [] })}>
+              全部项目
+            </MI>
+          )}
+          {items.map((o) => (
+            <MI key={o.id} icon="folder" sub={f.project.includes(o.id) ? 0 : all.filter((t) => t.projectId === o.id).length} on={f.project.includes(o.id)} onClick={() => toggleProject(o.id)}>
+              {o.name}
+            </MI>
+          ))}
+          {!items.length && <div class="mh">没有匹配的项目</div>}
+        </div>
+        {f.project[0] && (
+          <div class="fproj-drop">
+            <DropProject id={f.project[0]} all={all} x={x} />
+          </div>
+        )}
+      </div>
+      <div class="sep" />
       <Group name="状态" value={f.status} opts={STATUS_IDS.map((s) => [s, STATUS[s]])} onChange={(status) => setF({ status })} />
       <Group name="优先级" value={f.priority} opts={PRIORITIES} onChange={(priority) => setF({ priority })} />
       <div class="fgroup">
@@ -77,7 +86,7 @@ export function FilterPop({ f, setF, p, x }: FilterProps) {
       </div>
       <div class="sep" />
       <div style={{ display: 'flex', padding: '3px 4px' }}>
-        <button class="btn ghost sm" onClick={() => setF({ status: [], priority: [], updated: 0 })}>
+        <button class="btn ghost sm" onClick={() => setF({ project: [], status: [], priority: [], updated: 0 })}>
           清除筛选
         </button>
         <span class="grow" />
