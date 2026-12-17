@@ -1,0 +1,103 @@
+// Agy Tasks 自动检测更新、完整性校验与热升级兼容测试
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { fileKV } from '../src/service/files.ts'
+import { Updater } from '../src/service/updater.ts'
+import { createZip } from '../src/service/zip.ts'
+import { compareVersions, isNewerVersion } from '../src/shared/update.ts'
+
+/** 构造有效的 Agy Tasks 发行包 ZIP 与 SHA-256 */
+function buildAgyReleaseZip(version: string) {
+  const zip = createZip([
+    { name: 'plugin.json', data: Buffer.from(JSON.stringify({ name: 'agy-tasks', version }), 'utf8') },
+    { name: 'mcp_config.json', data: Buffer.from(JSON.stringify({ version }), 'utf8') },
+    { name: 'assets/logo.svg', data: Buffer.from('<svg/>', 'utf8') },
+    { name: 'dist/board.html', data: Buffer.from(`<!doctype html><!-- ${version} -->`, 'utf8') },
+    { name: 'dist/server.mjs', data: Buffer.from(`// server ${version}`, 'utf8') },
+    { name: 'dist/daemon.mjs', data: Buffer.from(`// daemon ${version}`, 'utf8') }
+  ])
+  const sha256 = createHash('sha256').update(zip).digest('hex')
+  return { zip, sha256 }
+}
+
+test('版本号数值比较满足 SemVer 规范', () => {
+  assert.equal(compareVersions('1.1.10', '1.1.9'), 1)
+  assert.equal(isNewerVersion('1.1.10', '1.1.9'), true)
+  assert.equal(isNewerVersion('1.0.6', '1.1.0'), false)
+})
+
+test('Agy Tasks 热升级：逐文件刷新、清理旧文件、保留存量数据且校验篡改保护原版本', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'agy-updater-test-'))
+  try {
+    const dataDir = path.join(root, '.agy-tasks')
+    const installDir = path.join(root, '.gemini', 'config', 'plugins', 'agy-tasks')
+    await mkdir(path.join(dataDir, 'data'), { recursive: true })
+    await mkdir(path.join(installDir, 'dist'), { recursive: true })
+
+    // 模拟旧版本插件安装目录（v1.0.6）与废弃旧文件，以及存量任务数据
+    await writeFile(path.join(installDir, 'plugin.json'), JSON.stringify({ name: 'agy-tasks', version: '1.0.6' }), 'utf8')
+    await writeFile(path.join(installDir, 'mcp_config.json'), JSON.stringify({ version: '1.0.6' }), 'utf8')
+    await writeFile(path.join(installDir, 'dist', 'obsolete.js'), '// old', 'utf8')
+    const legacyTask = path.join(dataDir, 'data', 'task~t9.json')
+    await writeFile(legacyTask, JSON.stringify({ id: 't9', title: '保留的存量任务' }), 'utf8')
+
+    const { zip, sha256 } = buildAgyReleaseZip('1.1.0')
+    let corrupt = true
+
+    const fetchImpl: typeof fetch = async (url) => {
+      if (String(url).endsWith('update.json')) {
+        return new Response(
+          JSON.stringify({
+            version: '1.1.0',
+            assetName: 'agy-tasks-v1.1.0.zip',
+            downloadUrl: 'https://github.com/dadadedahuamao/agy-tasks/releases/download/v1.1.0/agy-tasks-v1.1.0.zip',
+            sha256,
+            size: zip.length,
+            releaseUrl: 'https://github.com/dadadedahuamao/agy-tasks/releases/tag/v1.1.0',
+            notes: '支持热更新与自动检查'
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      return new Response(new Uint8Array(corrupt ? Buffer.from('bad-bytes') : zip), { status: 200 })
+    }
+
+    const kv = fileKV(path.join(dataDir, 'data'))
+    const updater = new Updater({
+      currentVersion: '1.0.6',
+      repo: 'dadadedahuamao/agy-tasks',
+      dataDir,
+      installDir,
+      kv,
+      runningCount: () => 0,
+      post: () => {},
+      log: () => {},
+      fetchImpl
+    })
+
+    const checked = await updater.check({ force: true, silent: false })
+    assert.equal(checked.phase, 'available')
+
+    // 校验失败时原版本保持 v1.0.6 不被破坏
+    const failed = await updater.install()
+    assert.equal(failed.phase, 'error')
+    assert.equal(JSON.parse(await readFile(path.join(installDir, 'plugin.json'), 'utf8')).version, '1.0.6')
+
+    // 正常热更新至 v1.1.0，旧废弃文件被清除，存量任务数据完整保留
+    corrupt = false
+    const done = await updater.install()
+    assert.equal(done.phase, 'done')
+    assert.equal(done.installedVersion, '1.1.0')
+    assert.equal(done.available, false)
+    assert.equal(JSON.parse(await readFile(path.join(installDir, 'plugin.json'), 'utf8')).version, '1.1.0')
+    assert.equal(JSON.parse(await readFile(path.join(installDir, 'mcp_config.json'), 'utf8')).version, '1.1.0')
+    await assert.rejects(() => access(path.join(installDir, 'dist', 'obsolete.js')))
+    assert.equal(JSON.parse(await readFile(legacyTask, 'utf8')).title, '保留的存量任务')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
