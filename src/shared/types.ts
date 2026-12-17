@@ -149,6 +149,8 @@ export interface Meta {
 }
 export interface Prefer { workspaceId?: string; model?: string; effort?: string; access?: Access; worktree?: boolean }
 export interface Snapshot extends Meta {
+  /** 独立建单会话中等待授权或答复的请求，不计入任务列表 */
+  promptRequests?: TaskView[]
   tasks: TaskView[]
   /** 新建任务的默认值，沿用最近一次的选择 */
   prefer: Prefer
@@ -157,7 +159,7 @@ export interface Snapshot extends Meta {
   /** 之后用它获取增量变化 */
   seq: number
 }
-export type Change = ['task', TaskView] | ['removed', { id: string }] | ['meta', Meta] | ['notice', string] | ['update', UpdateState]
+export type Change = ['promptRequests', TaskView[]] | ['task', TaskView] | ['removed', { id: string }] | ['meta', Meta] | ['notice', string] | ['update', UpdateState]
 /** reset 为真时界面需要重新读取全部数据 */
 export interface Changes { seq: number; list: Change[]; reset?: boolean }
 

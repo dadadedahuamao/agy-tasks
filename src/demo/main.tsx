@@ -166,6 +166,8 @@ const calls: Record<string, (v: any) => unknown> = {
     return { task: push(t) }
   },
   'settings.save': (v) => (demoSettings = { ...demoSettings, ...v }),
+  /** 交互原型只演示提交入口，不启动真实会话 */
+  'prompt.start': () => { throw new Error('演示模式不会创建真实会话，请在 Agy Tasks 看板中执行') },
   'image.put': (v) => {
     const parts = (uploads[v.key] ??= [])
     parts.push(v.data)

@@ -1,20 +1,17 @@
-// 提示词建单弹窗：支持项目/状态选择、多图粘贴预览、示例切换、模拟回执与提示词复制
+// 提示词建单弹窗：支持项目/状态选择、多图粘贴预览、示例切换、模拟回执与创建会话
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Icon, Portal, useSurface } from './base.tsx'
-import { db } from './env.ts'
+import { db, defaultProject, wsIn } from './env.ts'
+import { buildPromptText, FIXED_RULE, type PromptInput, type PromptStatus } from '../shared/prompt.ts'
 import {
   buildPromptProjects,
-  buildPromptText,
   createInitialDrafts,
-  CURRENT_PROJECT_ID,
   DEMO_INTERFACE_CODES,
   filterPromptProjects,
-  FIXED_RULE,
   formatProjectLabel,
   PROMPT_SAMPLES,
   type PromptProjectOption,
-  type PromptSampleKey,
-  type PromptStatus
+  type PromptSampleKey
 } from './prompt.ts'
 
 export interface PromptPhoto {
@@ -39,7 +36,7 @@ let photoSeq = 0
 
 /** 在当前看板会话内存中保留草稿与图片，关闭再打开不丢失 */
 const memory: PromptMemory = {
-  projectId: CURRENT_PROJECT_ID,
+  projectId: '',
   recentPicked: [],
   status: '执行中',
   sample: '',
@@ -115,23 +112,6 @@ async function decodeImageFile(file: File): Promise<PromptPhoto | null> {
     console.warn('提示词建单：无法解码图片', (error as Error)?.name ?? error)
     return null
   }
-}
-
-/** 将图片编码为 PNG Blob，满足系统图片剪贴板格式要求 */
-async function toPngBlob(photo: PromptPhoto): Promise<Blob> {
-  if (photo.file.type === 'image/png') return photo.file
-  const img = new Image()
-  img.src = photo.url
-  await img.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = img.naturalWidth || photo.width
-  canvas.height = img.naturalHeight || photo.height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('无法初始化画布上下文')
-  ctx.drawImage(img, 0, 0)
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) throw new Error('PNG 编码失败')
-  return blob
 }
 
 /** 项目选择嵌套浮层，支持搜索、最近项目与键盘导航，ESC 仅关闭当前层 */
@@ -213,7 +193,7 @@ function ProjectPickerLayer({
     queryRef.current?.focus({ preventScroll: true })
   }
 
-  const totalProjects = Math.max(0, options.length - 1)
+  const totalProjects = options.length
 
   return (
     <Portal>
@@ -247,7 +227,7 @@ function ProjectPickerLayer({
                 const selected = item.id === selectedId
                 return (
                   <div key={item.id}>
-                    {!query.trim() && !browseAll && idx === 1 && (
+                    {!query.trim() && !browseAll && idx === 0 && (
                       <div class="pc-group" role="presentation">
                         最近使用
                       </div>
@@ -257,13 +237,16 @@ function ProjectPickerLayer({
                       class={'pc-pick' + (idx === active ? ' is-hl' : '')}
                       role="option"
                       aria-selected={selected}
-                      title={item.path || '使用粘贴提示词的会话所在项目'}
+                      title={item.path || item.name}
                       onPointerMove={() => active !== idx && setActive(idx)}
                       onClick={() => onSelect(item.id)}
                     >
-                      <Icon n={item.id === CURRENT_PROJECT_ID ? 'message-square' : 'folder'} s />
+                      <Icon n="folder" s />
                       <span class="pc-pick-body trunc">
-                        <span class="trunc">{item.name}</span>
+                        <span class="trunc">
+                          {item.name}
+                          {item.envName ? ` · ${item.envName}` : ''}
+                        </span>
                         {item.path && <small class="trunc">{item.path}</small>}
                       </span>
                       {selected && <Icon n="check" s />}
@@ -329,21 +312,30 @@ function PhotoViewerLayer({
   )
 }
 
-/** 提示词建单主弹窗组件 */
-export function PromptModal({ onClose }: { onClose: () => void }) {
+/** 发送成功后释放本次图片和已发送的草稿，保留其他草稿与项目偏好 */
+export function clearSentPrompt() {
+  for (const photo of memory.photos) URL.revokeObjectURL(photo.url)
+  memory.photos = []
+  memory.drafts = { ...memory.drafts, [memory.sample]: createInitialDrafts()[memory.sample] }
+  memory.sample = ''
+}
+
+/** 编辑和预览共用提交入口，发送时仍允许按 Esc 关闭 */
+export function PromptModal({ onClose, busy, onStart }: {
+  onClose: () => void
+  busy: boolean
+  onStart: (input: Omit<PromptInput, 'images'>, files: File[]) => void
+}) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLDivElement>(null)
   const requestRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const photosRef = useRef<HTMLDivElement>(null)
-  const paperRef = useRef<HTMLPreElement>(null)
   const rulesRef = useRef<HTMLDetailsElement>(null)
-  const projectBtnRef = useRef<HTMLButtonElement>(null)
-  const copyTimerRef = useRef<number>(0)
   const pendingImagesRef = useRef<Promise<void>>(Promise.resolve())
 
   const [page, setPage] = useState<'edit' | 'paper' | 'demo'>('edit')
-  const [projectId, setProjectId] = useState<string>(() => memory.projectId)
+  const [projectId, setProjectId] = useState(() => memory.projectId || defaultProject())
   const [recentPicked, setRecentPicked] = useState<string[]>(() => memory.recentPicked)
   const [status, setStatus] = useState<PromptStatus>(() => memory.status)
   const [sample, setSample] = useState<PromptSampleKey>(() => memory.sample)
@@ -356,64 +348,55 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
   const [demoMissing, setDemoMissing] = useState(false)
   const [demoAll, setDemoAll] = useState(false)
   const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({ 0: true })
-  const [copyOk, setCopyOk] = useState(false)
-  const [noteOverride, setNoteOverride] = useState('')
+  const [reading, setReading] = useState(false)
 
   useSurface(dialogRef, onClose)
 
+  // 合并任务历史最近项目与用户在建单选择器里手动选过的项目
   const mergedRecent = useMemo(() => [...new Set([...recentPicked, ...db.recent])], [recentPicked, db.recent])
   const { options: projectOptions, recentIds } = useMemo(
-    () => buildPromptProjects(db.projects, db.workspaces, mergedRecent),
-    [db.projects, db.workspaces, mergedRecent]
+    () => buildPromptProjects(db.projects, db.workspaces, mergedRecent, db.prefer.workspaceId),
+    [db.projects, db.workspaces, mergedRecent, db.prefer.workspaceId]
   )
-  const currentProject = useMemo(
-    () => projectOptions.find((item) => item.id === projectId) ?? projectOptions[0]!,
-    [projectOptions, projectId]
-  )
-  const projectLabel = useMemo(() => formatProjectLabel(currentProject, projectOptions), [currentProject, projectOptions])
+  const currentProject = projectOptions.find((item) => item.id === projectId)
+  const workspaceId = wsIn(projectId)
+  const workspace = db.workspaces.find((w) => w.id === workspaceId)
+  const projectLabel = currentProject ? formatProjectLabel(currentProject, projectOptions) : '请选择项目'
   const requestText = drafts[sample] ?? ''
 
   const promptContent = useMemo(
     () =>
       buildPromptText({
-        projectName: currentProject.name,
-        projectPath: currentProject.path,
+        projectName: projectLabel,
+        projectPath: workspace?.path,
         status,
         request: requestText,
         imageCount: photos.length
       }),
-    [currentProject, status, requestText, photos.length]
+    [projectLabel, workspace?.path, status, requestText, photos.length]
   )
 
-  useEffect(() => {
-    memory.projectId = currentProject.id
+  // 将当前编辑态同步到模块内存，关闭再打开时保留
+  useLayoutEffect(() => {
+    memory.projectId = projectId
     memory.recentPicked = recentPicked
     memory.status = status
     memory.sample = sample
     memory.drafts = drafts
     memory.photos = photos
-  }, [currentProject.id, recentPicked, status, sample, drafts, photos])
+  }, [projectId, recentPicked, status, sample, drafts, photos])
 
   useEffect(() => {
     console.info('打开提示词建单弹窗')
-    return () => {
-      window.clearTimeout(copyTimerRef.current)
-      console.info('关闭提示词建单弹窗')
-    }
+    return () => console.info('关闭提示词建单弹窗')
   }, [])
-
-  /** 重置复制成功提示，恢复默认状态栏说明 */
-  const resetCopyNotice = () => {
-    window.clearTimeout(copyTimerRef.current)
-    setCopyOk(false)
-    setNoteOverride('')
-  }
 
   /** 按操作顺序校验并追加图片附件 */
   const queueImages = (fileList: FileList | File[]) => {
     const batch = Array.from(fileList)
-    if (!batch.length) return
-    pendingImagesRef.current = pendingImagesRef.current
+    if (!batch.length || busy) return
+    setReading(true)
+    const pending = pendingImagesRef.current
       .then(async () => {
         let rejected = 0
         const added: PromptPhoto[] = []
@@ -429,7 +412,6 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
             console.info('提示词建单：图片附件已更新', next.length)
             return next
           })
-          resetCopyNotice()
           requestAnimationFrame(() => {
             if (photosRef.current) photosRef.current.scrollTop = photosRef.current.scrollHeight
           })
@@ -439,11 +421,16 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
         setPhotoError('图片读取失败，请重新粘贴或选择文件。')
         console.warn('提示词建单：图片读取失败', (error as Error)?.name ?? error)
       })
+      .finally(() => {
+        if (pendingImagesRef.current === pending) setReading(false)
+      })
+    pendingImagesRef.current = pending
   }
 
+  // 在编辑页且无上层浮层时接管剪贴板图片粘贴，保留纯文本粘贴
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (page !== 'edit' || pickerAnchor || viewerIndex !== null) return
+      if (busy || page !== 'edit' || pickerAnchor || viewerIndex !== null) return
       const data = e.clipboardData
       if (!data) return
       const files: File[] = []
@@ -465,18 +452,16 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
-  }, [page, pickerAnchor, viewerIndex])
+  }, [busy, page, pickerAnchor, viewerIndex])
 
   /** 更新当前输入或示例草稿内容 */
   const updateRequest = (value: string) => {
     setDrafts((prev) => ({ ...prev, [sample]: value }))
-    resetCopyNotice()
   }
 
   /** 在个人草稿和示例之间切换而不丢失输入 */
   const selectSample = (key: PromptSampleKey) => {
     setSample(key)
-    resetCopyNotice()
     requestAnimationFrame(() => {
       if (requestRef.current) requestRef.current.scrollTop = 0
     })
@@ -485,18 +470,14 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
   /** 选中默认项目并记录到最近使用 */
   const handleSelectProject = (id: string) => {
     setProjectId(id)
-    if (id !== CURRENT_PROJECT_ID) {
-      setRecentPicked((prev) => [id, ...prev.filter((item) => item !== id)].slice(0, 3))
-    }
+    setRecentPicked((prev) => [id, ...prev.filter((item) => item !== id)].slice(0, 3))
     setPickerAnchor(null)
-    resetCopyNotice()
     console.info('提示词建单：已更新默认项目', id)
   }
 
-  /** 切换默认状态并重置复制反馈 */
+  /** 切换建单后的默认任务状态 */
   const handleStatusChange = (next: PromptStatus) => {
     setStatus(next)
-    resetCopyNotice()
     console.info('提示词建单：默认状态已切换', next)
   }
 
@@ -536,68 +517,6 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
       console.info('提示词建单：已移除图片，剩余', next.length)
       return next
     })
-    resetCopyNotice()
-  }
-
-  /** 复制指定图片到系统图片剪贴板 */
-  const copyPhoto = async (photo: PromptPhoto, index: number) => {
-    window.clearTimeout(copyTimerRef.current)
-    try {
-      const blob = await toPngBlob(photo)
-      const ClipboardItemCtor = window.ClipboardItem
-      if (!ClipboardItemCtor || !navigator.clipboard?.write) throw new Error('当前环境不支持写入图片剪贴板')
-      await navigator.clipboard.write([new ClipboardItemCtor({ 'image/png': blob })])
-      setCopyOk(false)
-      setNoteOverride(`图片 ${index + 1} 已复制，请先粘贴到会话`)
-      copyTimerRef.current = window.setTimeout(() => setNoteOverride(''), 3000)
-      console.info('提示词建单：图片已复制', index + 1)
-    } catch (error) {
-      setCopyOk(false)
-      setNoteOverride('复制失败，请右键点击缩略图复制图片')
-      console.warn('提示词建单：无法复制图片', (error as Error)?.name ?? error)
-    }
-  }
-
-  /** 复制提示词原文，剪贴板不可用时切到预览页并选中原文降级复制 */
-  const copyPrompt = async () => {
-    const text = promptContent
-    let ok = false
-    try {
-      await navigator.clipboard.writeText(text)
-      ok = true
-    } catch (error) {
-      console.warn('提示词建单：剪贴板写入不可用，尝试选中原文降级复制', error)
-      setPage('paper')
-      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
-      const paper = paperRef.current
-      if (paper) {
-        paper.focus({ preventScroll: true })
-        const sel = window.getSelection()
-        if (sel) {
-          sel.removeAllRanges()
-          sel.selectAllChildren(paper)
-        }
-        try {
-          ok = document.execCommand('copy')
-        } catch (fallbackError) {
-          console.warn('提示词建单：降级复制失败', fallbackError)
-        }
-        if (!ok) {
-          setNoteOverride('已选中原文，请按 Ctrl+C 复制')
-          return
-        }
-        sel?.removeAllRanges()
-      }
-    }
-    if (!ok) return
-    console.info('提示词建单：已复制建单提示词')
-    window.clearTimeout(copyTimerRef.current)
-    setCopyOk(true)
-    setNoteOverride(photos.length ? '请先粘贴文字，再逐张复制图片' : '粘贴到会话后发送')
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopyOk(false)
-      setNoteOverride('')
-    }, 2000)
   }
 
   /** 切换弹窗内部子页面并重置滚动位置 */
@@ -632,7 +551,6 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
     const sampleText = PROMPT_SAMPLES[0]!.text
     setDrafts((prev) => ({ ...prev, image: sampleText }))
     setSample('image')
-    resetCopyNotice()
     setPage('edit')
     requestAnimationFrame(() => requestRef.current?.focus({ preventScroll: true }))
   }
@@ -640,19 +558,24 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
   const lengthLabel = [photos.length ? `${photos.length} 张图` : '', requestText.length ? `${Array.from(requestText).length} 字` : '']
     .filter(Boolean)
     .join(' · ')
-  const copyCaption = copyOk ? '已复制' : photos.length ? '复制文字' : requestText.trim() ? '复制提示词' : '复制模板'
-  const defaultNote = photos.length
-    ? `${status === '执行中' ? '默认立即执行' : '默认仅保存'} · 文字和图片请分别复制`
-    : status === '执行中'
-      ? '发送后默认立即执行'
-      : '发送后默认仅保存到看板'
+  const blocked = !currentProject || !workspace ? '请选择项目'
+    : reading ? '正在读取图片…'
+    : !requestText.trim() && !photos.length ? '请填写需求或添加图片' : ''
+  const defaultNote = status === '执行中' ? '建单后默认立即执行任务' : '建单后默认仅保存到看板'
+
+  /** 一次提交预览对应的工作区、原始需求和有序图片列表 */
+  const start = () => {
+    if (busy || blocked || !workspace) return
+    onStart({ projectId, workspaceId: workspace.id, status, request: requestText }, photos.map((photo) => photo.file))
+  }
+
   const titleText = page === 'demo' ? '截图建单演示' : page === 'paper' ? '提示词预览' : '提示词建单'
   const introText =
     page === 'demo'
       ? '模拟会话 · 以下接口和回执均为示例，未创建真实任务。'
       : page === 'paper'
-        ? '确认后复制到会话，按需附上截图或文件。'
-        : '粘贴截图，写下需求，再将提示词和图片粘贴到会话。'
+        ? '确认后将提示词和图片一起发到新会话。'
+        : '选择项目，写下需求或粘贴截图，在新会话中建单。'
   const demoCodes = demoAll ? DEMO_INTERFACE_CODES : DEMO_INTERFACE_CODES.slice(0, 3)
 
   /** 渲染共享图片附件缩略图条 */
@@ -668,10 +591,6 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
               </button>
               <button type="button" class="pc-remove-photo" title="移除图片" aria-label={`移除${label}`} onClick={() => removePhoto(index)}>
                 <Icon n="x" />
-              </button>
-              <button type="button" class="pc-copy-photo" onClick={() => void copyPhoto(photo, index)}>
-                <Icon n="copy" />
-                <span>复制{label}</span>
               </button>
             </div>
           )
@@ -693,7 +612,7 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
             </button>
           </header>
 
-          <div ref={mainRef} class="pc-main">
+          <div ref={mainRef} class="pc-main" inert={busy}>
             {page === 'edit' && (
               <section class="pc-edit">
                 <div class="pc-fields">
@@ -702,13 +621,12 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
                       默认项目
                     </label>
                     <button
-                      ref={projectBtnRef}
                       id="pc-project"
                       type="button"
                       class="pc-project"
                       aria-haspopup="dialog"
                       aria-expanded={!!pickerAnchor}
-                      title={currentProject.path || '使用粘贴提示词的会话所在项目'}
+                      title={workspace?.path || projectLabel}
                       onClick={(e) => setPickerAnchor(e.currentTarget.getBoundingClientRect())}
                     >
                       <Icon n="folder" s />
@@ -762,7 +680,7 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
                     id="pc-request"
                     class="pc-request"
                     aria-describedby="pc-helper"
-                    placeholder={'直接描述要做的事，或留空后在会话中填写。\n例如，按截图中的 34 个接口分别建单，分析参数差异并给出处理方案。'}
+                    placeholder={'描述要创建的任务，或粘贴包含需求的截图。\n例如，按截图中的 34 个接口分别建单，分析参数差异并给出处理方案。'}
                     value={requestText}
                     onInput={(e) => updateRequest(e.currentTarget.value)}
                   />
@@ -815,7 +733,7 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
                     <summary>
                       <Icon n="shield-check" s />
                       <span>建单规则</span>
-                      <span class="pc-small">复制时自动附带</span>
+                      <span class="pc-small">发送时自动附带</span>
                       <Icon n="chevron-down" s />
                     </summary>
                     <div class="pc-fixed">{FIXED_RULE}</div>
@@ -837,7 +755,7 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
                   </button>
                   <span class="pc-small">提示词原文</span>
                 </div>
-                <pre ref={paperRef} class="pc-paper" tabIndex={0}>
+                <pre class="pc-paper" tabIndex={0}>
                   {promptContent}
                 </pre>
                 {renderPhotos()}
@@ -948,18 +866,18 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
           ) : (
             <footer class="pc-foot">
               <span class="pc-small pc-note" role="status">
-                {noteOverride || defaultNote}
+                {busy ? '正在发送建单需求…' : blocked || defaultNote}
               </span>
               <div class="pc-actions">
                 {page === 'edit' && (
-                  <button type="button" class="pc-action" onClick={() => switchPage('paper')}>
+                  <button type="button" class="pc-action" disabled={busy || !workspace} onClick={() => switchPage('paper')}>
                     <Icon n="eye" s />
                     <span>预览</span>
                   </button>
                 )}
-                <button type="button" class={'pc-action pc-copy' + (copyOk ? ' is-ok' : '')} onClick={() => void copyPrompt()}>
-                  <Icon n={copyOk ? 'check' : 'copy'} s />
-                  <span>{copyCaption}</span>
+                <button type="button" class="pc-action pc-start" disabled={busy || !!blocked} onClick={start}>
+                  <Icon n="send" s />
+                  <span>{busy ? '正在创建…' : '创建会话执行'}</span>
                 </button>
               </div>
             </footer>
@@ -972,7 +890,7 @@ export function PromptModal({ onClose }: { onClose: () => void }) {
           anchor={pickerAnchor}
           options={projectOptions}
           recentIds={recentIds}
-          selectedId={currentProject.id}
+          selectedId={projectId}
           onSelect={handleSelectProject}
           onClose={() => setPickerAnchor(null)}
         />

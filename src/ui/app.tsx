@@ -1,5 +1,6 @@
 import { Help } from './help.tsx'
-import { PromptModal } from './prompt.tsx'
+import type { PromptInput } from '../shared/prompt.ts'
+import { clearSentPrompt, PromptModal } from './prompt.tsx'
 // 应用根组件：载入数据、接收推送、执行操作、保存界面状态
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Decision, DeleteResult, Folder, Meta, Settings, Snapshot, Status, Task, TaskDefaults, TaskInput, TaskView, UpdateState } from '../shared/types.ts'
@@ -8,9 +9,9 @@ import { code, dayKey, monday, recentProjects } from '../shared/util.ts'
 
 declare const APP_VERSION: string
 import { type Anchor, Icon, rectOf, surfaceOpen, TriCheck } from './base.tsx'
-import { Archive } from './drawer.tsx'
+import { Answer, Archive } from './drawer.tsx'
 import { type Api, db, defaultsSummary, env } from './env.ts'
-import { bindImages } from './images.tsx'
+import { bindImages, upload } from './images.tsx'
 import { Confirm, CONFIRM, type ConfirmType, DefaultsModal, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { FolderPicker } from './folders.tsx'
 import { FilterPop, PrioPop, ProjectPop, QuickPop, TaskMenu } from './menus.tsx'
@@ -152,6 +153,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   bindImages(api)
   const [phase, setPhase] = useState<'loading' | 'slow' | 'ready' | 'broken'>('loading')
   const [tasks, setTasks] = useState<TaskView[]>([])
+  const [promptRequests, setPromptRequests] = useState<TaskView[]>([])
   const [, repaint] = useState(0)
   const [readOnly, setReadOnly] = useState(false)
   const [view, setView] = useState<View>('board')
@@ -199,7 +201,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     for (let i = 0; ; i++) {
       try {
         const s: Snapshot = await api.request('snapshot')
-        const { tasks: list, ui, readOnly: ro, ...meta } = s
+        const { tasks: list, promptRequests = [], ui, readOnly: ro, ...meta } = s
+        setPromptRequests(promptRequests)
         applyMeta(meta)
         setTasks(list)
         setReadOnly(!!ro)
@@ -239,6 +242,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   useEffect(() => {
     const off = [
       api.on('task', put),
+      api.on('promptRequests', setPromptRequests),
       api.on('removed', ({ id }: { id: string }) => setTasks((l) => l.filter((t) => t.id !== id))),
       api.on('meta', applyMeta),
       api.on('update', (next: UpdateState) => next && setUpdate(next)),
@@ -268,11 +272,11 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   }, [])
 
   // 分支可能已经切换，新建时重新读取
-  const creating = modal?.type === 'new' || pop?.type === 'quick'
+  const creating = modal?.type === 'prompt' || modal?.type === 'new' || pop?.type === 'quick'
   useEffect(() => {
     if (creating && restored.current) void load(true)
   }, [creating])
-  const choosing = phase === 'ready' && (creating || modal?.type === 'folder')
+  const choosing = phase === 'ready' && (modal?.type === 'new' || pop?.type === 'quick' || modal?.type === 'folder')
   const readFolders = () =>
     void api.request('folder.recent').then((l: Folder[]) => {
       db.folders = l
@@ -360,6 +364,25 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     draft.current = null
     setModal(m)
   }
+  /** 图片全部上传后才发送首条消息，失败保留草稿，成功仅关闭本次弹窗 */
+  const startPrompt = (input: Omit<PromptInput, 'images'>, files: File[]) =>
+    act(async () => {
+      const images: string[] = []
+      for (const file of files) images.push(await upload(file, true))
+      const result = await api.request('prompt.start', { ...input, images }).catch((error) => {
+        if (error?.code === 'timeout') throw new Error('创建会话超时，请先查看项目中的会话，避免重复建单')
+        throw error
+      })
+      if (!result?.thread) throw new Error('未收到启动回执，请先查看项目中的会话，避免重复建单')
+      clearSentPrompt()
+      setModal((m) => m?.type === 'prompt' ? null : m)
+      say('已启动建单会话，授权和提问可在看板处理，首轮结束后自动打开终端')
+    })
+  /** 独立建单会话的答复仅更新请求区，避免作为任务插入看板 */
+  const applyReply = (t: TaskView) => {
+    if (!t.id.startsWith('prompt:')) return put(t)
+    setPromptRequests((list) => list.flatMap((item) => item.id !== t.id ? [item] : t.run?.request ? [t] : []))
+  }
   const change = (name: string, t: TaskView, text: string) =>
     act(async () => {
       const r: { task: TaskView; undo?: string } = await api.request(name, { id: t.id })
@@ -430,8 +453,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
         openModal(null)
         say(msg)
       }),
-    decide: (t, request, decision) => void act(async () => put(await api.request('task.decide', { id: t.id, request, decision }))),
-    answer: (t, request, answers) => void act(async () => put(await api.request('task.answer', { id: t.id, request, answers }))),
+    decide: (t, request, decision) => void act(async () => applyReply(await api.request('task.decide', { id: t.id, request, decision }))),
+    answer: (t, request, answers) => void act(async () => applyReply(await api.request('task.answer', { id: t.id, request, answers }))),
     thread: (t) => {
       setPop(null)
       void act(() => api.request('task.open', { id: t.id }))
@@ -773,7 +796,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
             <button
               class="btn prompt-entry"
               data-k="prompt"
-              title="粘贴截图或写下需求，生成精简建单提示词"
+              disabled={locked || busy || !db.projects.length}
+              title="在所选项目创建会话，按需求和截图建单"
               onClick={() => {
                 setPop(null)
                 openModal({ type: 'prompt' })
@@ -813,6 +837,16 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
             <Icon n="info" s />
             <span class="grow">数据来自更新版本的插件，当前只能查看</span>
           </div>
+        )}
+        {promptRequests.length > 0 && (
+          <section class="prompt-requests" aria-label="建单会话待确认">
+            {promptRequests.map((item) => item.run?.request && (
+              <div key={item.id}>
+                <strong>{item.projectName} · 建单会话</strong>
+                <Answer key={item.run.request.id} t={item} r={item.run.request} x={x} />
+              </div>
+            ))}
+          </section>
         )}
         {phase === 'ready' && db.agy.problem && <Trouble busy={busy} onCheck={() => void act(async () => applyMeta(await api.request('refresh')))} />}
         {showBatchBar && (
@@ -859,7 +893,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
       {t && confirmType && <Confirm type={confirmType} t={t} x={x} />}
       {t && modal?.type === 'reject' && <Reject t={t} text={modal.text} x={x} />}
       <Help openLink={api.openLink} x={x} modal={modal} pop={pop} say={say} theme={api.embedded ? undefined : theme} update={update} onCheckUpdate={checkUpdateNow} onInstallUpdate={installUpdateNow} runningCount={nRun} />
-      {modal?.type === 'prompt' && <PromptModal onClose={x.closeModal} />}
+      {modal?.type === 'prompt' && <PromptModal onClose={x.closeModal} busy={busy} onStart={startPrompt} />}
       {modal?.type === 'defaults' && <DefaultsModal x={x} />}
       {modal?.type === 'policy' && <Policy x={x} />}
       {modal?.type === 'folder' && <FolderPicker api={api} x={x} />}

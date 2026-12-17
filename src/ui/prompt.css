@@ -369,23 +369,6 @@
   width: 13px;
   height: 13px;
 }
-.ot .pc-copy-photo {
-  font-size: 11.5px;
-  color: var(--pc-sub);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  margin-top: 3px;
-  width: 100%;
-  padding: 3px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.ot .pc-copy-photo:hover {
-  color: var(--pc-accent);
-  background: var(--pc-tint);
-}
 .ot .pc-photo-error {
   color: #ca4e40;
   padding: 0 15px 8px;
@@ -746,6 +729,8 @@
 }
 .ot .pc-actions {
   display: flex;
+  flex-shrink: 0;
+  white-space: nowrap;
   align-items: center;
   gap: 10px;
   margin-left: auto;
@@ -774,9 +759,9 @@
 .dark .ot .pc-actions .pc-action {
   color: var(--pc-ink);
 }
-.ot .pc-composer .pc-copy {
-  --copy-hover: #dedefc;
-  --copy-pressed: #d6d5f9;
+.ot .pc-composer .pc-start {
+  --start-hover: #dedefc;
+  --start-pressed: #d6d5f9;
   color: #4f49af;
   background: #e9e9ff;
   border-color: #d8d8fa;
@@ -785,35 +770,32 @@
   min-width: 128px;
   transition: background-color 150ms, color 150ms, border-color 150ms;
 }
-.dark .ot .pc-composer .pc-copy {
-  --copy-hover: #46416e;
-  --copy-pressed: #504a7b;
+.dark .ot .pc-composer .pc-start {
+  --start-hover: #46416e;
+  --start-pressed: #504a7b;
   color: #dedbff;
   background: #38345c;
   border-color: #544f82;
 }
-.ot .pc-copy svg {
+.ot .pc-start svg {
   stroke-width: 1.9;
 }
-.ot .pc-composer .pc-copy:hover {
-  background: var(--copy-hover);
+.ot .pc-composer .pc-start:hover:not(:disabled) {
+  background: var(--start-hover);
 }
-.ot .pc-composer .pc-copy:active {
-  background: var(--copy-pressed);
+.ot .pc-composer .pc-start:active:not(:disabled) {
+  background: var(--start-pressed);
 }
-.ot .pc-copy:focus-visible {
+.ot .pc-start:focus-visible {
   outline: 2px solid var(--pc-focus);
   outline-offset: 3px;
 }
-.ot .pc-composer .pc-copy.is-ok {
-  color: #166b55;
-  background: #e4f5ef;
-  border-color: #c9ebdd;
-}
-.dark .ot .pc-composer .pc-copy.is-ok {
-  color: var(--pc-ok);
-  background: var(--pc-ok-bg);
-  border-color: #306659;
+.ot .pc-actions .pc-action:disabled {
+  color: var(--pc-muted);
+  background: var(--pc-bg);
+  border-color: var(--pc-line);
+  opacity: 1;
+  cursor: default;
 }
 .ot .pc-demo-proj {
   display: inline-flex;
@@ -1037,4 +1019,14 @@
     grid-template-columns: 1fr;
     padding-inline: 8px;
   }
+}
+
+/* 建单会话的授权和提问独立于看板任务，窄屏时保留滚动空间 */
+.ot .prompt-requests {
+  flex: none;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 8px 16px;
+  font-size: 13px;
+  scrollbar-width: none;
 }

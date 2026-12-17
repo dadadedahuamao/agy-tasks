@@ -1,5 +1,6 @@
 // 界面和 agy 可以调用的全部方法，以及推送给界面的变化
 import path from 'node:path'
+import type { PromptInput } from '../shared/prompt.ts'
 import type { Access, Change, Changes, Priority, Status, Task, TaskDefaults, TaskInput } from '../shared/types.ts'
 import { code, findProjects } from '../shared/util.ts'
 import type { ImagePart } from './images.ts'
@@ -66,6 +67,12 @@ export function makeApi(s: Service, feed: Feed, saveUi: (ui: unknown) => void = 
         ...(typeof p.archiveChatWithTask === 'boolean' ? { archiveChatWithTask: p.archiveChatWithTask } : {}),
         ...(Object.hasOwn(p, 'taskDefaults') ? { taskDefaults: p.taskDefaults } : {})
       }),
+    // 使用与会话工具相同的模型与权限解析，刷新后再校验所选工作区
+    'prompt.start': async (p) => {
+      await s.refresh()
+      const defaults = s.store.settings.taskDefaults
+      return s.startPrompt(p as PromptInput, { ...modelFor(s, defaults, {}), access: accessFor(s, defaults) })
+    },
     'task.save': async ({ where: at, ...p }) => {
       const r = await s.save(p as TaskInput)
       // 保存后页面可能马上关闭，来不及报告弹窗已经收起。不清掉的话，再打开时会把同一个任务又填一遍

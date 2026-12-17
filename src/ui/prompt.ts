@@ -1,5 +1,6 @@
-// 提示词建单的纯文本规则、示例与项目整理逻辑
-export type PromptStatus = '执行中' | '待执行'
+// 提示词建单的示例与项目整理逻辑
+import { normalizeDisplayPath } from '../shared/prompt.ts'
+
 export type PromptSampleKey = '' | 'image' | 'sheet' | 'context' | 'list' | 'single'
 
 export interface PromptProjectOption {
@@ -18,6 +19,7 @@ export interface PromptProjectSource {
 }
 
 export interface PromptWorkspaceSource {
+  id?: string
   projectId: string
   path: string
 }
@@ -29,12 +31,6 @@ export interface PromptSampleMeta {
   color: string
   text: string
 }
-
-export const CURRENT_PROJECT_ID = '__current__'
-
-export const FIXED_RULE = `按我的要求核对对象和数量，直接在看板建单，信息不足时只问缺口。
-标题写对象和目标，描述用一句话写清交付物和必要约束。
-建单时不查库、不搜代码、不预设结论，分析和方案留到任务执行时完成。`
 
 export const PROMPT_SAMPLES: PromptSampleMeta[] = [
   {
@@ -49,14 +45,14 @@ export const PROMPT_SAMPLES: PromptSampleMeta[] = [
     label: 'Excel 表格',
     icon: 'table',
     color: '#1d9a74',
-    text: '请按随附 Excel 的「需求清单」工作表建单。每个需求编号建一个任务，合并同一编号下的多行说明，保留负责人备注和验收标准。'
+    text: '请按项目目录下「需求.xlsx」的「需求清单」工作表建单。每个需求编号建一个任务，合并同一编号下的多行说明，保留负责人备注和验收标准。'
   },
   {
     key: 'context',
-    label: '会话上下文',
+    label: '讨论记录',
     icon: 'message-square',
     color: '#4786df',
-    text: '把我们刚才确认的 8 个优化点分别建成任务，保留讨论中确定的范围和验收标准，暂时搁置的方案不用建单。'
+    text: '根据下方讨论记录，把已确认的优化点分别建成任务，保留范围和验收标准，暂时搁置的方案不用建单。\n\n讨论记录：'
   },
   {
     key: 'list',
@@ -79,11 +75,6 @@ export const DEMO_INTERFACE_CODES: string[] = [
   ...Array.from({ length: 33 }, (_, i) => `IF-${String(i + 2).padStart(3, '0')}`)
 ]
 
-/** 统一路径分隔符为正斜杠，便于展示和跨平台搜索 */
-export function normalizeDisplayPath(raw?: string): string {
-  return raw ? raw.replace(/\\/g, '/').replace(/\/+$/, '') : ''
-}
-
 /** 构造默认草稿映射，空字符串键保留用户自己的输入 */
 export function createInitialDrafts(): Record<PromptSampleKey, string> {
   const drafts: Record<PromptSampleKey, string> = {
@@ -102,21 +93,21 @@ export function createInitialDrafts(): Record<PromptSampleKey, string> {
 export function buildPromptProjects(
   projects: PromptProjectSource[],
   workspaces: PromptWorkspaceSource[],
-  recentProjectIds: string[]
+  recentProjectIds: string[],
+  preferredWorkspaceId?: string
 ): { options: PromptProjectOption[]; recentIds: string[] } {
   const pathByProject = new Map<string, string>()
   for (const ws of workspaces) {
-    if (!pathByProject.has(ws.projectId) && ws.path) pathByProject.set(ws.projectId, normalizeDisplayPath(ws.path))
+    if (ws.path && (!pathByProject.has(ws.projectId) || (preferredWorkspaceId && ws.id === preferredWorkspaceId))) {
+      pathByProject.set(ws.projectId, normalizeDisplayPath(ws.path))
+    }
   }
-  const options: PromptProjectOption[] = [
-    { id: CURRENT_PROJECT_ID, name: '当前会话项目', path: '' },
-    ...projects.map((project) => ({
-      id: project.id,
-      name: project.name,
-      path: normalizeDisplayPath(project.path) || pathByProject.get(project.id) || '',
-      envName: project.envName
-    }))
-  ]
+  const options: PromptProjectOption[] = projects.map((project) => ({
+    id: project.id,
+    name: project.name,
+    path: pathByProject.get(project.id) || normalizeDisplayPath(project.path),
+    envName: project.envName
+  }))
   const validIds = new Set(projects.map((p) => p.id))
   const recentIds: string[] = []
   for (const id of recentProjectIds) {
@@ -134,7 +125,6 @@ export function buildPromptProjects(
 
 /** 生成项目按钮的紧凑展示名称，重名项目补充父目录或环境标识 */
 export function formatProjectLabel(option: PromptProjectOption, all: PromptProjectOption[]): string {
-  if (option.id === CURRENT_PROJECT_ID) return option.name
   const duplicates = all.filter((item) => item.name === option.name).length
   if (duplicates <= 1) return option.envName ? `${option.name} · ${option.envName}` : option.name
   if (option.envName) return `${option.name} · ${option.envName}`
@@ -153,26 +143,10 @@ export function filterPromptProjects(
   const keyword = normalizeDisplayPath(query.trim()).toLowerCase()
   const byId = new Map(options.map((item) => [item.id, item]))
   if (!keyword && !browseAll) {
-    const ids = [CURRENT_PROJECT_ID, ...recentIds.filter((id) => id !== CURRENT_PROJECT_ID)]
-    return ids.map((id) => byId.get(id)).filter((item): item is PromptProjectOption => !!item)
+    return recentIds.map((id) => byId.get(id)).filter((item): item is PromptProjectOption => !!item)
   }
   return options.filter((item) => {
-    if (!keyword && item.id === CURRENT_PROJECT_ID) return false
     const haystack = [item.name, item.path, item.envName ?? ''].join(' ').toLowerCase()
     return haystack.includes(keyword)
   })
-}
-
-/** 按最终精简模板组装建单提示词原文 */
-export function buildPromptText(input: {
-  projectName: string
-  projectPath?: string
-  status: PromptStatus
-  request: string
-  imageCount: number
-}): string {
-  const projectTarget = normalizeDisplayPath(input.projectPath) || input.projectName || '当前会话项目'
-  const settings = [`项目：${projectTarget}`, `状态：${input.status}`]
-  if (input.imageCount > 0) settings.push(`应附 ${input.imageCount} 张图片`)
-  return [FIXED_RULE, settings.join(' · '), '', `需求：${input.request.trim()}`].join('\n')
 }

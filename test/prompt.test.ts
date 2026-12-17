@@ -2,12 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   buildPromptProjects,
-  buildPromptText,
-  CURRENT_PROJECT_ID,
   filterPromptProjects,
-  FIXED_RULE,
   formatProjectLabel
 } from '../src/ui/prompt.ts'
+import { buildPromptText, FIXED_RULE } from '../src/shared/prompt.ts'
 
 test('提示词拼接遵循精简模板并按需附带图片数量', () => {
   const plain = buildPromptText({
@@ -19,7 +17,7 @@ test('提示词拼接遵循精简模板并按需附带图片数量', () => {
   })
   assert.equal(
     plain,
-    `${FIXED_RULE}\n项目：当前会话项目 · 状态：执行中\n\n需求：图中 34 个接口各建一单，分析生产环境参数差异并给出处理方案。`
+    `${FIXED_RULE}\n项目：当前会话项目 · 默认状态：执行中（立即执行，run=true）\n\n需求：图中 34 个接口各建一单，分析生产环境参数差异并给出处理方案。`
   )
 
   const withPhotos = buildPromptText({
@@ -31,7 +29,7 @@ test('提示词拼接遵循精简模板并按需附带图片数量', () => {
   })
   assert.equal(
     withPhotos,
-    `${FIXED_RULE}\n项目：E:/Project/github/agy-tasks · 状态：待执行 · 应附 3 张图片\n\n需求：核对接口差异`
+    `${FIXED_RULE}\n项目：E:/Project/github/agy-tasks · 默认状态：待执行（仅保存，run=false） · 请先读取全部 3 张图片\n\n需求：核对接口差异`
   )
 })
 
@@ -45,11 +43,11 @@ test('项目列表支持重名目录消歧、最近使用与关键词搜索', ()
     [],
     ['p2']
   )
-  assert.equal(options[0]?.id, CURRENT_PROJECT_ID)
+  assert.deepEqual(options.map((p) => p.id), ['p1', 'p2', 'p3'])
   assert.deepEqual(recentIds, ['p2', 'p1', 'p3'])
-  assert.equal(formatProjectLabel(options[1]!, options), 'Agy Tasks · github')
-  assert.equal(formatProjectLabel(options[2]!, options), 'Agy Tasks · Archive')
-  assert.equal(formatProjectLabel(options[3]!, options), '订单中心')
+  assert.equal(formatProjectLabel(options[0]!, options), 'Agy Tasks · github')
+  assert.equal(formatProjectLabel(options[1]!, options), 'Agy Tasks · Archive')
+  assert.equal(formatProjectLabel(options[2]!, options), '订单中心')
 
   const matched = filterPromptProjects(options, recentIds, 'shop/orders', false)
   assert.deepEqual(

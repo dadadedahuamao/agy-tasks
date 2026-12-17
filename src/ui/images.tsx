@@ -64,11 +64,11 @@ const base64 = (b: Blob) =>
     r.readAsDataURL(b)
   })
 
-/** 上传一张图片，返回编号。尺寸和体积合适的保留原样，过大的先缩小 */
-export async function upload(file: Blob): Promise<string> {
+/** 上传图片并返回编号，建单截图优先保留小字细节且不占用任务展示缓存 */
+export async function upload(file: Blob, forPrompt = false): Promise<string> {
   const img = await createImageBitmap(file)
   let out = file
-  const fits = Math.max(img.width, img.height) <= MAX_SIDE && file.size <= MAX_BYTES
+  const fits = forPrompt ? file.size <= 3 * MAX_BYTES : Math.max(img.width, img.height) <= MAX_SIDE && file.size <= MAX_BYTES
   if (!fits || !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
     // 照片存成 PNG 又大又慢，按原图大小估算，明显放不下时直接用 JPEG
     const k = Math.min(1, MAX_SIDE / Math.max(img.width, img.height))
@@ -83,9 +83,12 @@ export async function upload(file: Blob): Promise<string> {
   const n = Math.ceil(all.length / PART)
   let id: string | null = null
   for (let i = 0; i < n; i++) id = await ask('image.put', { key, i, n, data: all.slice(i * PART, (i + 1) * PART), type: out.type })
-  thumbs.set(id!, thumb)
-  fulls.set(id!, `data:${out.type};base64,${data}`)
-  return id!
+  if (!id) throw new Error('图片上传未完成，请重新添加')
+  if (!forPrompt) {
+    thumbs.set(id, thumb)
+    fulls.set(id, `data:${out.type};base64,${data}`)
+  }
+  return id
 }
 
 /** 图片文件已经丢失时为空字符串 */

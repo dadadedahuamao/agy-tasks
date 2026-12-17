@@ -27,6 +27,25 @@ var findProjects = (list2, q) => {
 };
 
 // src/service/service.ts
+import { randomUUID } from "node:crypto";
+
+// src/shared/prompt.ts
+var FIXED_RULE = `按我的要求核对对象和数量，信息不足时只问缺口。
+使用 Agy Tasks 任务看板的 create_task 逐项建单，按下方项目和默认状态执行，权限默认沿用看板默认设置（不额外传 access 降级），单项另有要求时以该项为准。
+标题写对象和目标，描述用一句话写清交付物和必要约束。
+建单时不查库、不搜代码、不预设结论，分析和方案留到任务执行时完成。`;
+function normalizeDisplayPath(raw) {
+  return raw ? raw.replace(/\\/g, "/").replace(/\/+$/, "") : "";
+}
+function buildPromptText(input) {
+  const projectTarget = normalizeDisplayPath(input.projectPath) || input.projectName || "当前会话项目";
+  const settings = [`项目：${projectTarget}`, `默认状态：${input.status}（${input.status === "执行中" ? "立即执行，run=true" : "仅保存，run=false"}）`];
+  if (input.imageCount > 0) settings.push(`请先读取全部 ${input.imageCount} 张图片`);
+  const request = input.request.trim() || (input.imageCount ? "请根据图片内容建单。" : "");
+  return [FIXED_RULE, settings.join(" · "), "", `需求：${request}`].join("\n");
+}
+
+// src/service/service.ts
 import { stat as stat5 } from "node:fs/promises";
 import os4 from "node:os";
 import path6 from "node:path";
@@ -1233,6 +1252,7 @@ var Service = class _Service {
     return {
       ...this.meta(),
       tasks: tasks.map((t) => this.view(t)),
+      promptRequests: this.promptRequests(),
       prefer: last ? { workspaceId: last.workspaceId, model: last.model, effort: last.effort, access: last.access, worktree: last.worktree } : {},
       ui: this.ui[where2] ?? null,
       readOnly: this.store.readOnly
@@ -1431,6 +1451,72 @@ var Service = class _Service {
         throw new UserError(t.access === "auto" ? "当前账号或系统还不能用「自动执行」，请编辑任务换一种权限" : "设置执行权限失败：" + textOf(e));
       });
   }
+  /** 仅向界面展示独立建单会话的待答复请求，不写入任务库 */
+  promptRequests() {
+    return [...this.lives.values()].flatMap((live) => live.prompt && live.asked ? [this.view(live.prompt)] : []);
+  }
+  /** 新建项目会话，使用看板选定的模型与执行权限 */
+  async newSession(t, link, cwd) {
+    const session = await link.call("session/new", { cwd, mcpServers: [] }, 12e4);
+    if (!session?.sessionId) throw new UserError("创建会话失败，未收到会话编号");
+    this.defaults(session);
+    await this.setup(t, link, session);
+    return session.sessionId;
+  }
+  /** 在已登记的工作区启动独立会话，复用任务执行的连接生命周期和人工授权通道 */
+  async startPrompt(v, defaults) {
+    this.writable();
+    if (!Array.isArray(v.images) || !v.images.every(Images.valid)) throw new UserError("图片编号无效，请重新添加图片");
+    if (typeof v.request !== "string" || !v.request.trim() && !v.images.length) throw new UserError("请填写需求或添加图片");
+    if (v.status !== "执行中" && v.status !== "待执行") throw new UserError("请选择建单状态");
+    const w = this.workspaces.find((item) => item.id === v.workspaceId && item.projectId === v.projectId);
+    if (!w) throw new UserError("项目或工作区已不可用，请重新选择项目");
+    const agent = this.agy;
+    if (!agent.ready && agent.problem) throw new UserError(agent.problem);
+    for (const image of v.images) {
+      const file2 = await stat5(this.images.file(image)).catch(() => null);
+      if (!file2?.isFile() || !file2.size) throw new UserError("图片已失效，请重新添加");
+    }
+    const cwd = w.path;
+    const now = this.now();
+    const projectName = this.projects.find((p) => p.id === w.projectId)?.name ?? w.name;
+    const text = buildPromptText({ projectName, projectPath: cwd, status: v.status, request: v.request, imageCount: v.images.length });
+    const t = {
+      id: "prompt:" + randomUUID(),
+      no: 0,
+      title: "提示词建单",
+      desc: "",
+      accept: [],
+      projectId: w.projectId,
+      projectName,
+      workspaceId: w.id,
+      branch: w.branch,
+      path: cwd,
+      ...defaults,
+      priority: "normal",
+      worktree: false,
+      status: "todo",
+      createdAt: now,
+      updatedAt: now
+    };
+    const run3 = { path: cwd, branch: w.branch, startedAt: now, now: "正在启动 agy", calls: [], feed: [], files: [], messages: [] };
+    this.log(`正在启动建单会话：${projectName}，${v.status}，图片 ${v.images.length} 张`);
+    return this.exclusive(t.id, async () => {
+      let link;
+      try {
+        link = await this.d.connect(cwd, t.access === "full");
+        run3.thread = await this.newSession(t, link, cwd);
+        await this.begin(t, run3, link, text, v.images, true);
+      } catch (error) {
+        await link?.close();
+        this.log(`建单会话启动失败：${error?.name}`);
+        if (error instanceof UserError) throw error;
+        throw new UserError("agy 建单会话启动失败，请先检查项目会话，避免重复建单");
+      }
+      this.log(`已启动建单会话：${run3.thread}`);
+      return { thread: run3.thread };
+    });
+  }
   run(id, mode) {
     return this.exclusive(id, async () => {
       const t = this.need(id);
@@ -1456,10 +1542,7 @@ var Service = class _Service {
         run3.base = await this.git.head(cwd);
         if (!tree) run3.baseline = this.git.baselineOf(await this.git.changes(cwd, run3.base) ?? []);
         link = await this.d.connect(cwd, t.access === "full");
-        const s2 = await link.call("session/new", { cwd, mcpServers: [] }, 12e4);
-        run3.thread = s2.sessionId;
-        this.defaults(s2);
-        await this.setup(t, link, s2);
+        run3.thread = await this.newSession(t, link, cwd);
         pushFeed(run3, { at: run3.startedAt, kind: "start", text: "启动 agy", detail: run3.branch || run3.path });
         const { text, pics } = this.brief(t);
         await this.begin(t, run3, link, text, pics);
@@ -1473,10 +1556,11 @@ var Service = class _Service {
       return this.view(this.touch(t));
     });
   }
-  /** 开始新的一轮，并把任务标记为进行中。没有开始成功时恢复原样 */
-  async begin(t, run3, link, text, pics = []) {
+  /** 启动任务或独立建单会话的一轮，保留授权通道，发送失败时恢复原状态 */
+  async begin(t, run3, link, text, pics = [], isPrompt = false) {
     const input = await this.input(text, pics);
-    const live = { link, run: run3, talk: new Talk(run3.messages ??= []), turn: 0, steps: /* @__PURE__ */ new Set(), queue: [], extra: [], denied: false, shown: 0, over: false };
+    if (isPrompt && input.length !== pics.length + 1) throw new UserError("图片读取失败，请重新添加");
+    const live = { prompt: isPrompt ? t : void 0, link, run: run3, talk: new Talk(run3.messages ??= []), turn: 0, steps: /* @__PURE__ */ new Set(), queue: [], extra: [], denied: false, shown: 0, over: false };
     const before = { status: t.status, reason: t.reason, doneAt: t.doneAt, run: t.run };
     const { endedAt, ask, outside } = run3;
     Object.assign(run3, { endedAt: void 0, ask: void 0, request: void 0, outside: void 0 });
@@ -1488,6 +1572,7 @@ var Service = class _Service {
     link.lost((why) => {
       if (live.over) return;
       this.end(t, live);
+      if (live.prompt) this.d.post("notice", "建单会话连接中断，请检查会话 " + live.run.thread);
       this.pend(t, "lost", `${why}
 会话仍然保留，可以继续。`, { kind: "fail", text: "agy 意外退出" });
     });
@@ -1510,16 +1595,18 @@ var Service = class _Service {
     try {
       const r = await live.link.call("session/prompt", { sessionId: live.run.thread, prompt }, 0);
       if (live.over || turn !== live.turn) return;
-      this.end(t, live);
+      this.end(t, live, true);
       this.settle(t, { stop: r?.stopReason, last: live.talk.text }, live.denied);
     } catch (e) {
       if (live.over || turn !== live.turn) return;
       if (early && this.now() - at < 1e3 * this.pace && !live.talk.text) return early(e);
       this.end(t, live);
+      if (live.prompt) this.d.post("notice", "建单会话执行失败，请在 agy 中查看会话 " + live.run.thread);
       this.settle(t, { error: e, last: live.talk.text });
     }
   }
-  end(t, live) {
+  /** 先关闭 ACP 进程释放锁，建单首轮正常结束后再用终端继续同一会话 */
+  end(t, live, completed = false) {
     const r = live.run;
     live.over = true;
     r.request = void 0;
@@ -1528,6 +1615,16 @@ var Service = class _Service {
       r.said = r.said?.filter((x) => !live.extra.some((e) => brief(e) === x));
     }
     if (this.lives.get(t.id) === live) this.lives.delete(t.id);
+    if (live.prompt) this.d.post("promptRequests", this.promptRequests());
+    if (live.prompt) {
+      void live.link.close().then(async () => {
+        if (completed && r.thread) await this.talks.show(r.thread, r.path);
+      }).catch(() => {
+        this.log(`建单会话打开失败：${r.thread}`);
+        this.d.post("notice", `建单会话已创建，但未能打开终端，请在 agy 中查看会话 ${r.thread}`);
+      });
+      return;
+    }
     void live.link.close().then(() => this.stamp(t, r));
   }
   async stamp(t, r) {
@@ -1611,14 +1708,16 @@ var Service = class _Service {
     if (live.asked) live.queue.push(item);
     else this.show(t, live, item);
   }
+  /** 展示授权或提问，独立建单会话通过专用事件通知看板 */
   show(t, live, item) {
     live.asked = item;
     live.run.request = item.request;
     const q = item.request.kind === "question";
     this.pend(t, q ? "question" : "permission", askText(item.request), { kind: "ask", text: q ? "提出问题" : "请求授权", detail: this.what(item) });
+    if (live.prompt) this.d.post("promptRequests", this.promptRequests());
   }
   what = (a) => a.request.what ? cut(a.request.what.split("\n")[0], 160) : void 0;
-  /** 当前请求已经处理，显示下一个或继续执行 */
+  /** 处理当前请求后切到下一项或清空对应的会话请求 */
   next(t, live) {
     live.asked = void 0;
     live.run.request = void 0;
@@ -1627,11 +1726,13 @@ var Service = class _Service {
     Object.assign(live.run, { ask: void 0, endedAt: void 0, now: "正在思考" });
     Object.assign(t, { status: "running", reason: void 0 });
     this.touch(t);
+    if (live.prompt) this.d.post("promptRequests", this.promptRequests());
   }
+  /** 校验答复与当前待处理请求一致，建单会话只从运行中的连接取回 */
   pending(id, request) {
     this.writable();
-    const t = this.need(id);
     const live = this.lives.get(id);
+    const t = live?.prompt ?? this.need(id);
     if (!live?.asked || live.asked.request.id !== request) throw new UserError("这项请求已经处理过了", "conflict");
     return { t, live, a: live.asked };
   }
@@ -2203,6 +2304,12 @@ function makeApi(s2, feed2, saveUi = () => {
       ...typeof p.archiveChatWithTask === "boolean" ? { archiveChatWithTask: p.archiveChatWithTask } : {},
       ...Object.hasOwn(p, "taskDefaults") ? { taskDefaults: p.taskDefaults } : {}
     }),
+    // 使用与会话工具相同的模型与权限解析，刷新后再校验所选工作区
+    "prompt.start": async (p) => {
+      await s2.refresh();
+      const defaults = s2.store.settings.taskDefaults;
+      return s2.startPrompt(p, { ...modelFor(s2, defaults, {}), access: accessFor(s2, defaults) });
+    },
     "task.save": async ({ where: at, ...p }) => {
       const r = await s2.save(p);
       const ui = s2.ui[where({ where: at })];
