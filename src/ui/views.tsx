@@ -21,12 +21,11 @@ export interface BatchSelect {
   toggle(t: TaskView): void
   toggleGroup(items: TaskView[]): void
 }
-/** 计算一组可删任务的勾选三态 */
+/** 计算一组任务的勾选三态，覆盖所有任务状态 */
 const groupState = (items: TaskView[], selected: Set<string>): 'off' | 'some' | 'on' => {
-  const deletable = items.filter((t) => t.status !== 'running')
-  if (!deletable.length) return 'off'
-  const hit = deletable.filter((t) => selected.has(t.id)).length
-  return hit === 0 ? 'off' : hit === deletable.length ? 'on' : 'some'
+  if (!items.length) return 'off'
+  const hit = items.filter((t) => selected.has(t.id)).length
+  return hit === 0 ? 'off' : hit === items.length ? 'on' : 'some'
 }
 export const EMPTY: Filter = { q: '', project: [], status: [], priority: [], updated: 0 }
 export const has = (t: TaskView, q: string) => (code(t) + t.title + projectName(t)).toLowerCase().includes(q.trim().toLowerCase())
@@ -198,8 +197,7 @@ function Card({ t, q, one, x, batch }: { t: TaskView; q: string; one: boolean; x
   const r = t.run
   const what = t.reason === 'permission' && r?.request?.what
   const pickMode = !!batch?.on
-  const locked = pickMode && t.status === 'running'
-  const picked = pickMode && !locked && batch.selected.has(t.id)
+  const picked = pickMode && batch.selected.has(t.id)
   const ctx = (e: MouseEvent) => {
     e.preventDefault()
     x.menu(t.id, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY })
@@ -219,7 +217,7 @@ function Card({ t, q, one, x, batch }: { t: TaskView; q: string; one: boolean; x
   }
   return (
     <article
-      class={`card ${t.status}${t.reason === 'failed' ? ' bad' : ''}${pickMode ? ' pickable' : ''}${picked ? ' picked' : ''}${locked ? ' pick-locked' : ''}`}
+      class={`card ${t.status}${t.reason === 'failed' ? ' bad' : ''}${pickMode ? ' pickable' : ''}${picked ? ' picked' : ''}`}
       aria-label={`${code(t)} ${t.title}，${STATUS[t.status]}`}
       draggable={!pickMode}
       data-id={t.id}
@@ -248,9 +246,7 @@ function Card({ t, q, one, x, batch }: { t: TaskView; q: string; one: boolean; x
           <TriCheck
             cls="card-pick"
             state={picked ? 'on' : 'off'}
-            locked={locked}
-            label={locked ? '进行中的任务无法删除' : picked ? `取消选择 ${code(t)}` : `选择 ${code(t)}`}
-            title={locked ? '进行中的任务无法删除，请先停止' : undefined}
+            label={picked ? `取消选择 ${code(t)}` : `选择 ${code(t)}`}
             onClick={stop(() => batch.toggle(t))}
           />
         ) : (
@@ -303,7 +299,7 @@ function Card({ t, q, one, x, batch }: { t: TaskView; q: string; one: boolean; x
 }
 const EMPTY_TEXT: Record<S, string> = { todo: '还没有待启动的任务', running: '没有正在执行的任务', pending: '没有需要你处理的事', done: '完成的任务会出现在这里' }
 
-/** 看板视图，批量选择模式下在可删列头展示全选复选框 */
+/** 看板视图，批量选择模式下在所有非空列头展示全选复选框 */
 export function Board({ list, f, x, dragging, batch }: { list: TaskView[]; f: Filter; x: Actions; dragging: TaskView | null; batch?: BatchSelect }) {
   const [over, setOver] = useState<S | null>(null)
   const pickMode = !!batch?.on
@@ -335,7 +331,7 @@ export function Board({ list, f, x, dragging, batch }: { list: TaskView[]; f: Fi
               <h2>{STATUS[s]}</h2>
               <span class="num">{items.length}</span>
               <span class="grow" />
-              {pickMode && s !== 'running' && items.length > 0 && (
+              {pickMode && items.length > 0 && (
                 <TriCheck
                   cls="col-pick"
                   state={groupState(items, batch.selected)}
@@ -346,7 +342,6 @@ export function Board({ list, f, x, dragging, batch }: { list: TaskView[]; f: Fi
                   <span>全选本列</span>
                 </TriCheck>
               )}
-              {pickMode && s === 'running' && items.length > 0 && <span class="pick-tip">进行中不可删除</span>}
               {s === 'todo' && (
                 <button class="ib sm" aria-label="快速新建" title="快速新建" onClick={(e) => x.pop({ type: 'quick', anchor: rectOf(e) })}>
                   <Icon n="plus" />
@@ -433,11 +428,10 @@ export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Ac
   const q = f.q.trim()
   const pickMode = !!batch?.on
   const row = (t: TaskView) => {
-    const locked = pickMode && t.status === 'running'
-    const picked = pickMode && !locked && batch.selected.has(t.id)
+    const picked = pickMode && batch.selected.has(t.id)
     return (
       <div
-        class={'tr' + (pickMode ? ' pickable' : '') + (picked ? ' picked' : '') + (locked ? ' pick-locked' : '')}
+        class={'tr' + (pickMode ? ' pickable' : '') + (picked ? ' picked' : '')}
         role="row"
         key={t.id}
         onClick={pickMode ? () => batch.toggle(t) : undefined}
@@ -451,9 +445,7 @@ export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Ac
             <TriCheck
               cls="row-pick"
               state={picked ? 'on' : 'off'}
-              locked={locked}
-              label={locked ? '进行中的任务无法删除' : picked ? `取消选择 ${code(t)}` : `选择 ${code(t)}`}
-              title={locked ? '进行中的任务无法删除，请先停止' : undefined}
+              label={picked ? `取消选择 ${code(t)}` : `选择 ${code(t)}`}
               onClick={stop(() => batch.toggle(t))}
             />
           )}
@@ -511,7 +503,7 @@ export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Ac
                 {STATUS[s]}
                 <span class="num">{items.length}</span>
                 {pickMode && <span class="grow" />}
-                {pickMode && s !== 'running' && (
+                {pickMode && (
                   <TriCheck
                     cls="gh-pick"
                     state={groupState(items, batch.selected)}
@@ -522,7 +514,6 @@ export function List({ list, f, x, batch }: { list: TaskView[]; f: Filter; x: Ac
                     <span>全选本组</span>
                   </TriCheck>
                 )}
-                {pickMode && s === 'running' && <span class="pick-tip">进行中不可删除</span>}
               </div>
               {items.map(row)}
             </>

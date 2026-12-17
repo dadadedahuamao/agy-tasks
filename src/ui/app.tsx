@@ -606,7 +606,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
   const live = useMemo(() => tasks.filter((t) => !t.archivedAt), [tasks])
   const batchView = view === 'board' || view === 'list'
   useEffect(() => {
-    const valid = new Set(live.filter((t) => t.status !== 'running').map((t) => t.id))
+    const valid = new Set(live.map((t) => t.id))
     setSelected((prev) => {
       const next = prev.filter((id) => valid.has(id))
       return next.length === prev.length ? prev : next
@@ -620,11 +620,10 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     on: selectMode && batchView && !readOnly,
     selected: selectedSet,
     toggle: (item) => {
-      if (item.status === 'running') return x.warn('进行中的任务无法删除，请先停止')
       setSelected((prev) => (prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]))
     },
     toggleGroup: (items) => {
-      const ids = items.filter((item) => item.status !== 'running').map((item) => item.id)
+      const ids = items.map((item) => item.id)
       if (!ids.length) return
       setSelected((prev) => {
         const cur = new Set(prev)
@@ -636,10 +635,8 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
     }
   }
   const list = live.filter((t) => matches(t, f))
-  const deletableInList = list.filter((item) => item.status !== 'running')
-  const runningInList = list.length - deletableInList.length
-  const pickedInList = deletableInList.filter((item) => selectedSet.has(item.id)).length
-  const listCheckState: 'off' | 'some' | 'on' = !deletableInList.length || !pickedInList ? 'off' : pickedInList === deletableInList.length ? 'on' : 'some'
+  const pickedInList = list.filter((item) => selectedSet.has(item.id)).length
+  const listCheckState: 'off' | 'some' | 'on' = !list.length || !pickedInList ? 'off' : pickedInList === list.length ? 'on' : 'some'
   const waits = live.filter((t) => t.status === 'pending')
   const nRun = live.filter((t) => t.status === 'running').length
   const hasUpdate = update.available && !!update.latest && update.phase !== 'done'
@@ -854,7 +851,7 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
             <div class="batch-l">
               <TriCheck
                 state={listCheckState}
-                disabled={!deletableInList.length}
+                disabled={!list.length}
                 label="全选当前结果"
                 onClick={() => batch.toggleGroup(list)}
               >
@@ -864,7 +861,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
               <span class="batch-cnt num">
                 已选 <b>{selectedSet.size}</b> 项
               </span>
-              {runningInList > 0 && <span class="batch-hint">当前结果含 {runningInList} 项进行中，不可删除</span>}
             </div>
             <div class="batch-r">
               <button type="button" class="btn ghost sm" onClick={exitSelectMode}>

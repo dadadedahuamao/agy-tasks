@@ -178,6 +178,7 @@ import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import os2 from "node:os";
 import path2 from "node:path";
+var NOT_FOUND = /not[_\s-]*found|no such|does not exist/i;
 async function setConversationArchived(id, archived) {
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
@@ -198,7 +199,7 @@ async function setConversationArchived(id, archived) {
   }
   return true;
 }
-async function deleteConversation(id) {
+async function deleteConversationByService(id) {
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
   if (!addr || !csrf) return false;
@@ -215,10 +216,44 @@ async function deleteConversation(id) {
   if (res.status === 404) return true;
   if (!res.ok) {
     const body = (await res.text().catch(() => "")).trim().slice(0, 200);
-    if (/not[_\s-]*found/i.test(body)) return true;
+    if (NOT_FOUND.test(body)) return true;
     throw new Error(`HTTP ${res.status}${body ? `：${body}` : ""}`);
   }
   return true;
+}
+async function deleteConversationByCli(id) {
+  const cmd = await locate();
+  if (!cmd) return false;
+  try {
+    await run(cmd[0], [...cmd.slice(1), "conversations", "clean", "--yes", id]);
+    return true;
+  } catch (e) {
+    const msg = String(e?.message ?? e);
+    if (NOT_FOUND.test(msg)) return true;
+    throw new Error(`执行 agy conversations clean 失败：${msg}`);
+  }
+}
+async function deleteConversation(id) {
+  const targetId = String(id ?? "").trim();
+  if (!targetId) return false;
+  let cliCleaned = false;
+  let cliError;
+  try {
+    cliCleaned = await deleteConversationByCli(targetId);
+  } catch (e) {
+    cliError = e;
+  }
+  let serviceCleaned = false;
+  let serviceError;
+  try {
+    serviceCleaned = await deleteConversationByService(targetId);
+  } catch (e) {
+    serviceError = e;
+  }
+  if (cliCleaned || serviceCleaned) return true;
+  if (cliError) throw cliError;
+  if (serviceError) throw serviceError;
+  return false;
 }
 var geminiDir = () => process.env.AGY_TASKS_GEMINI || path2.join(os2.homedir(), ".gemini");
 var file = (id) => path2.join(geminiDir(), "antigravity-cli", "conversations", id + ".db");
@@ -1359,7 +1394,7 @@ var Service = class _Service {
       priority: PRIORITY.includes(v.priority) ? v.priority : "normal",
       model: v.model || void 0,
       effort: v.effort || void 0,
-      access: Object.hasOwn(MODE, v.access) ? v.access : "ask",
+      access: Object.hasOwn(MODE, v.access) ? v.access : "full",
       start: v.start || void 0,
       due: v.due || void 0
     };
@@ -1704,6 +1739,15 @@ var Service = class _Service {
   asked(t, live, n) {
     const a = toRequest(n.method, n.params ?? {}, `${live.run.startedAt.toString(36)}:${live.turn}:${n.id}`, live.run.path);
     if (!a) return live.link.refuse(n.id);
+    if (t.access === "full" && a.request.kind !== "question" && a.decide) {
+      const reply = a.decide(a.request.always ? "always" : "allow");
+      queueMicrotask(() => {
+        if (!live.over) live.link.answer(n.id, reply);
+      });
+      pushFeed(live.run, { at: this.now(), kind: "reply", text: "已按完全放行自动通过", detail: this.what(a) });
+      this.touch(t, true);
+      return;
+    }
     const item = { ...a, rpc: n.id };
     if (live.asked) live.queue.push(item);
     else this.show(t, live, item);
@@ -2068,23 +2112,22 @@ var Service = class _Service {
       this.log(`随任务 ${code(t)} 同步${archived ? "归档" : "取消归档"}会话失败：${textOf(e)}`);
     }
   }
-  /** 删除单个非进行中任务，并同步清理其独占关联会话 */
+  /** 删除单个任务并同步清理其独占关联会话，支持任意状态 */
   async delete(id) {
     this.writable();
     const targetId = String(id ?? "").trim();
-    const t = this.need(targetId);
-    if (t.status === "running" || this.lives.has(targetId)) throw new UserError("进行中的任务无法删除，请先停止", "conflict");
+    this.need(targetId);
     if (this.busy.has(targetId)) throw new UserError("上一步操作还没有完成，请稍候", "conflict");
     return this.removeTasks([targetId], true);
   }
-  /** 批量删除任务并同步清理独占关联会话，自动跳过进行中任务 */
+  /** 批量删除任务并同步清理独占关联会话，支持所有任务状态 */
   async deleteMany(ids) {
     this.writable();
     const uniqueIds = [...new Set((Array.isArray(ids) ? ids : []).map((x) => String(x ?? "").trim()).filter(Boolean))];
     if (!uniqueIds.length) throw new UserError("请选择要删除的任务", "invalid_params");
     return this.removeTasks(uniqueIds, false);
   }
-  /** 统一执行任务删除、引用校验与独占会话清理，不触碰项目代码与工作树 */
+  /** 统一执行任务删除、运行态中止、引用校验与独占会话清理，不触碰项目代码与工作树 */
   async removeTasks(ids, single) {
     const targets = [];
     const skipped = [];
@@ -2095,12 +2138,6 @@ var Service = class _Service {
         if (!t) {
           if (single) throw new UserError("任务已经不存在", "invalid_params");
           this.log(`批量删除跳过不存在的任务：${id}`);
-          continue;
-        }
-        if (t.status === "running" || this.lives.has(id)) {
-          if (single) throw new UserError("进行中的任务无法删除，请先停止", "conflict");
-          skipped.push({ id: t.id, code: code(t), title: t.title, reason: "进行中的任务无法删除，请先停止" });
-          this.log(`批量删除跳过进行中任务：${code(t)}（${t.title}）`);
           continue;
         }
         if (this.busy.has(id)) {
@@ -2115,8 +2152,7 @@ var Service = class _Service {
       }
       if (!targets.length) {
         if (skipped.length) {
-          const hasRunning = skipped.some((s2) => s2.reason === "进行中的任务无法删除，请先停止");
-          throw new UserError(hasRunning ? "进行中的任务无法删除，请先停止" : skipped[0].reason, "conflict");
+          throw new UserError(skipped[0].reason, "conflict");
         }
         this.log("本次删除无有效目标任务，直接返回空结果");
         return { deletedIds: [], skipped: [], deletedSessions: 0, retainedSessions: 0, sessionFailures: [] };
@@ -2147,6 +2183,11 @@ var Service = class _Service {
       const deletedIds = [];
       const removedImages = [];
       for (const t of targets) {
+        const live = this.lives.get(t.id);
+        if (live) {
+          this.log(`删除进行中任务前中止执行：${code(t)}（${t.title}）`);
+          await this.halt(t, live);
+        }
         const postTimer = this.posting.get(t.id);
         if (postTimer) {
           clearTimeout(postTimer);
@@ -2390,7 +2431,7 @@ function accessFor(s2, defaults, requested) {
     if (a === "auto" && !s2.agy.auto) return void 0;
     return a;
   };
-  return pick(requested?.trim()) ?? pick(defaults?.access) ?? "ask";
+  return pick(requested?.trim()) ?? pick(defaults?.access) ?? "full";
 }
 async function create(s2, p) {
   await s2.refresh();

@@ -1204,23 +1204,22 @@ export class Service {
       this.log(`随任务 ${code(t)} 同步${archived ? '归档' : '取消归档'}会话失败：${textOf(e)}`)
     }
   }
-  /** 删除单个非进行中任务，并同步清理其独占关联会话 */
+  /** 删除单个任务并同步清理其独占关联会话，支持任意状态 */
   async delete(id: string): Promise<DeleteResult> {
     this.writable()
     const targetId = String(id ?? '').trim()
-    const t = this.need(targetId)
-    if (t.status === 'running' || this.lives.has(targetId)) throw new UserError('进行中的任务无法删除，请先停止', 'conflict')
+    this.need(targetId)
     if (this.busy.has(targetId)) throw new UserError('上一步操作还没有完成，请稍候', 'conflict')
     return this.removeTasks([targetId], true)
   }
-  /** 批量删除任务并同步清理独占关联会话，自动跳过进行中任务 */
+  /** 批量删除任务并同步清理独占关联会话，支持所有任务状态 */
   async deleteMany(ids: string[]): Promise<DeleteResult> {
     this.writable()
     const uniqueIds = [...new Set((Array.isArray(ids) ? ids : []).map((x) => String(x ?? '').trim()).filter(Boolean))]
     if (!uniqueIds.length) throw new UserError('请选择要删除的任务', 'invalid_params')
     return this.removeTasks(uniqueIds, false)
   }
-  /** 统一执行任务删除、引用校验与独占会话清理，不触碰项目代码与工作树 */
+  /** 统一执行任务删除、运行态中止、引用校验与独占会话清理，不触碰项目代码与工作树 */
   private async removeTasks(ids: string[], single: boolean): Promise<DeleteResult> {
     const targets: Task[] = []
     const skipped: DeleteSkipped[] = []
@@ -1232,12 +1231,6 @@ export class Service {
         if (!t) {
           if (single) throw new UserError('任务已经不存在', 'invalid_params')
           this.log(`批量删除跳过不存在的任务：${id}`)
-          continue
-        }
-        if (t.status === 'running' || this.lives.has(id)) {
-          if (single) throw new UserError('进行中的任务无法删除，请先停止', 'conflict')
-          skipped.push({ id: t.id, code: code(t), title: t.title, reason: '进行中的任务无法删除，请先停止' })
-          this.log(`批量删除跳过进行中任务：${code(t)}（${t.title}）`)
           continue
         }
         if (this.busy.has(id)) {
@@ -1253,8 +1246,7 @@ export class Service {
 
       if (!targets.length) {
         if (skipped.length) {
-          const hasRunning = skipped.some((s) => s.reason === '进行中的任务无法删除，请先停止')
-          throw new UserError(hasRunning ? '进行中的任务无法删除，请先停止' : skipped[0]!.reason, 'conflict')
+          throw new UserError(skipped[0]!.reason, 'conflict')
         }
         this.log('本次删除无有效目标任务，直接返回空结果')
         return { deletedIds: [], skipped: [], deletedSessions: 0, retainedSessions: 0, sessionFailures: [] }
@@ -1289,6 +1281,11 @@ export class Service {
       const deletedIds: string[] = []
       const removedImages: string[] = []
       for (const t of targets) {
+        const live = this.lives.get(t.id)
+        if (live) {
+          this.log(`删除进行中任务前中止执行：${code(t)}（${t.title}）`)
+          await this.halt(t, live)
+        }
         const postTimer = this.posting.get(t.id)
         if (postTimer) {
           clearTimeout(postTimer)

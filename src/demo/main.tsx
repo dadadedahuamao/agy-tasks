@@ -68,22 +68,16 @@ const undoable = (t: Task, p: Partial<Task>) => {
   Object.assign(t, { updatedAt: env.now(), ...p })
   return { task: push(t), undo: String(undos.length - 1) }
 }
-/** 演示模式下统一模拟单个或批量删除，校验进行中任务并统计独占与共享会话 */
-function deleteDemoTasks(ids: string[], single: boolean): DeleteResult {
+/** 演示模式下统一模拟单个或批量删除，支持所有状态并统计独占与共享会话 */
+function deleteDemoTasks(ids: string[], _single: boolean): DeleteResult {
   const uniqueIds = [...new Set(ids.map((x) => String(x ?? '').trim()).filter(Boolean))]
   const targets: Task[] = []
   const skipped: DeleteSkipped[] = []
   for (const id of uniqueIds) {
     const t = tasks.find((o) => o.id === id)
     if (!t) continue
-    if (t.status === 'running') {
-      if (single) throw { code: 'conflict', message: '进行中的任务无法删除，请先停止' }
-      skipped.push({ id: t.id, code: code(t), title: t.title, reason: '进行中的任务无法删除，请先停止' })
-      continue
-    }
     targets.push(t)
   }
-  if (!targets.length && skipped.length) throw { code: 'conflict', message: '进行中的任务无法删除，请先停止' }
   const deletingIds = new Set(targets.map((t) => t.id))
   const remainingThreads = new Set(tasks.filter((t) => !deletingIds.has(t.id) && t.run?.thread).map((t) => t.run!.thread!))
   const owned = new Set<string>()
