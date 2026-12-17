@@ -2,6 +2,12 @@
 
 本文件记录 Agy Tasks（与 Orca Tasks、Codex Tasks 保持三端同步版本）的正式发布变更说明。
 
+## v1.1.1
+
+### 问题修复
+- 自动更新客户端支持自动识别 Windows / macOS 系统代理及 `HTTPS_PROXY` / `HTTP_PROXY` 环境变量，通过 HTTP CONNECT 隧道安全访问 GitHub Releases，并在代理不可用时自动回退直连
+- 优化跨域重定向请求头处理、底层连接即时释放以及异常日志详情输出
+
 ## v1.1.0
 
 ### 新增功能
