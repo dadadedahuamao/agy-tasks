@@ -1,0 +1,2004 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>从已有会话生成任务 · 三端交互原型</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --canvas:#ffffff;
+  --col-bg:#f6f7f9;
+  --surface:#ffffff;
+  --raised:#ffffff;
+  --sunken:#f2f3f6;
+  --hover:rgba(15,23,42,.045);
+  --press:rgba(15,23,42,.08);
+  --ink:#18181b;
+  --ink-2:#52525b;
+  --ink-3:#71717a;
+  --ink-4:#a1a1aa;
+  --line:rgba(15,23,42,.08);
+  --line-2:rgba(15,23,42,.14);
+  --line-3:rgba(15,23,42,.24);
+  --primary:#18181b;
+  --primary-hover:#2e2e33;
+  --on-primary:#ffffff;
+  --run:#3355d1;
+  --run-soft:#eef2fd;
+  --run-line:#cdd8f8;
+  --wait:#9a5b06;
+  --wait-dot:#e0921b;
+  --wait-soft:#fdf5e7;
+  --wait-line:#f3dfb8;
+  --done:#1d7a50;
+  --done-dot:#35a06f;
+  --done-soft:#ebf6f0;
+  --done-line:rgba(49,158,107,.24);
+  --ai:#554bdc;
+  --ai-soft:#efefff;
+  --ai-line:#d3d1fa;
+  --env-bg:#f1f4fa;
+  --env-ink:#38507d;
+  --env-line:rgba(56,80,125,.18);
+  --danger:#c0392f;
+  --danger-soft:#fcefed;
+  --scrim:rgba(24,28,40,.34);
+  --sh-card:0 1px 2px rgba(15,23,42,.045),0 6px 14px -10px rgba(15,23,42,.12);
+  --sh-modal:0 0 0 1px var(--line),0 18px 44px -12px rgba(15,23,42,.22),0 42px 90px -28px rgba(15,23,42,.28);
+  --font:"Microsoft YaHei UI","PingFang SC","HarmonyOS Sans SC","Segoe UI",sans-serif;
+}
+html.dark{
+  --canvas:#141416;
+  --col-bg:#1b1b1f;
+  --surface:#1f2025;
+  --raised:#25262d;
+  --sunken:#18191d;
+  --hover:rgba(255,255,255,.055);
+  --press:rgba(255,255,255,.1);
+  --ink:#f4f4f6;
+  --ink-2:#b6b6c2;
+  --ink-3:#8e8e9c;
+  --ink-4:#62626e;
+  --line:rgba(255,255,255,.085);
+  --line-2:rgba(255,255,255,.15);
+  --line-3:rgba(255,255,255,.25);
+  --primary:#f4f4f6;
+  --primary-hover:#ffffff;
+  --on-primary:#161618;
+  --run:#8faaff;
+  --run-soft:rgba(110,141,255,.14);
+  --run-line:rgba(110,141,255,.3);
+  --wait:#f0b961;
+  --wait-dot:#e6a236;
+  --wait-soft:rgba(230,162,54,.12);
+  --wait-line:rgba(230,162,54,.26);
+  --done:#72c99c;
+  --done-dot:#4fb383;
+  --done-soft:rgba(79,179,131,.13);
+  --done-line:rgba(79,179,131,.26);
+  --ai:#aba4ff;
+  --ai-soft:rgba(130,122,255,.15);
+  --ai-line:rgba(130,122,255,.32);
+  --env-bg:rgba(145,171,255,.12);
+  --env-ink:#b8c9f8;
+  --env-line:rgba(145,171,255,.24);
+  --danger:#f08a80;
+  --danger-soft:rgba(240,138,128,.13);
+  --scrim:rgba(8,9,14,.68);
+  --sh-card:0 1px 2px rgba(0,0,0,.3);
+  --sh-modal:0 0 0 1px var(--line-2),0 26px 80px rgba(0,0,0,.6);
+}
+html,body{height:100%;margin:0;background:var(--canvas);color:var(--ink);font:13.5px/1.55 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none;padding:0}
+button:disabled,input:disabled,select:disabled,textarea:disabled{cursor:default}
+svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.scroll{scrollbar-width:none}
+.scroll::-webkit-scrollbar{width:6px;height:6px}
+.scroll::-webkit-scrollbar-track{background:transparent}
+.scroll::-webkit-scrollbar-thumb{background:transparent;border-radius:999px}
+.scroll:hover{scrollbar-width:thin;scrollbar-color:rgba(125,151,178,.36) transparent}
+.scroll:hover::-webkit-scrollbar-thumb{background:rgba(125,151,178,.36)}
+.scroll:hover::-webkit-scrollbar-thumb:hover{background:rgba(125,151,178,.52)}
+
+/* 原型顶部切换栏 */
+.proto-bar{height:44px;padding:0 24px;border-bottom:1px solid var(--line);background:var(--sunken);display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--ink-2)}
+.proto-label{color:var(--ink-3);font-weight:500}
+.app-tabs{display:inline-flex;background:var(--canvas);border:1px solid var(--line-2);border-radius:9px;padding:2px;gap:2px}
+.app-tab{height:28px;padding:0 12px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--ink-2);transition:background .15s,color .15s}
+.app-tab:hover{background:var(--hover);color:var(--ink)}
+.app-tab.active{background:var(--primary);color:var(--on-primary)}
+.proto-spacer{flex:1}
+.proto-pill{height:28px;padding:0 11px;border-radius:8px;border:1px solid var(--line-2);background:var(--surface);display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);font-weight:500;transition:background .15s,border-color .15s,color .15s}
+.proto-pill:hover{background:var(--hover);color:var(--ink);border-color:var(--line-3)}
+.proto-pill.accent{border-color:var(--ai-line);background:var(--ai-soft);color:var(--ai)}
+.proto-pill.accent:hover{border-color:var(--ai)}
+.proto-hint{color:var(--ink-3);font-size:12px}
+
+/* 看板主壳层 */
+.shell{height:calc(100% - 44px);display:flex;flex-direction:column;overflow:hidden}
+.top-header{padding:18px 28px 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.title-wrap{flex:1;min-width:220px}
+.title-line{display:flex;align-items:center;gap:8px}
+.title-line h1{margin:0;font-size:21px;font-weight:650;letter-spacing:-.3px}
+.app-badge{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--sunken);color:var(--ink-2);border:1px solid var(--line)}
+.summary-line{margin-top:3px;font-size:12.5px;color:var(--ink-3);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.summary-dot{color:var(--ink-4)}
+.env-chip{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;background:var(--env-bg);color:var(--env-ink);border:1px solid var(--env-line);font-size:11.5px}
+
+/* 通用按钮 */
+.btn{height:34px;padding:0 12px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;font-weight:500;transition:background .15s,border-color .15s,color .15s,box-shadow .15s;white-space:nowrap}
+.btn.ghost{color:var(--ink-2)}
+.btn.ghost:hover:not(:disabled){background:var(--hover);color:var(--ink)}
+.btn.outline{border:1px solid var(--line-2);background:var(--surface);color:var(--ink)}
+.btn.outline:hover:not(:disabled){background:var(--hover);border-color:var(--line-3)}
+.btn.prompt-btn{border:1px solid var(--run-line);background:var(--run-soft);color:var(--run)}
+.btn.prompt-btn:hover:not(:disabled){box-shadow:0 0 0 2px var(--run-line)}
+.btn.session-btn{border:1px solid var(--ai-line);background:var(--ai-soft);color:var(--ai);position:relative}
+.btn.session-btn:hover:not(:disabled){box-shadow:0 0 0 2px var(--ai-line)}
+.btn.primary{background:var(--primary);color:var(--on-primary)}
+.btn.primary:hover:not(:disabled){background:var(--primary-hover)}
+.btn.sm{height:29px;padding:0 10px;font-size:12.5px;border-radius:7px}
+.btn:disabled{opacity:.52}
+.btn-split{display:inline-flex;border-radius:9px;overflow:hidden;background:var(--primary);color:var(--on-primary)}
+.btn-split .split-main{height:34px;padding:0 13px;display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.btn-split .split-cfg{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border-left:1px solid rgba(255,255,255,.22)}
+html.dark .btn-split .split-cfg{border-left-color:rgba(0,0,0,.22)}
+.btn-split button:hover{background:var(--primary-hover)}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-2)}
+.icon-btn:hover{background:var(--hover);color:var(--ink)}
+
+/* 视图工具栏 */
+.sub-bar{padding:0 28px 14px;display:flex;align-items:center;gap:10px}
+.seg{display:inline-flex;padding:3px;border-radius:9px;background:var(--sunken);gap:2px}
+.seg span{height:27px;padding:0 11px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-2)}
+.seg span.on{background:var(--surface);color:var(--ink);font-weight:550;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+.guide-banner{margin:0 28px 14px;padding:10px 14px;border-radius:11px;border:1px solid var(--ai-line);background:var(--ai-soft);display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--ink)}
+.guide-banner strong{color:var(--ai)}
+.guide-banner .grow{flex:1}
+
+/* 看板四列 */
+.board{flex:1;padding:0 28px 22px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;overflow:hidden}
+.col{background:var(--col-bg);border-radius:14px;padding:10px;display:flex;flex-direction:column;min-height:0;border:1px solid var(--line)}
+.col-head{height:32px;padding:0 6px;margin-bottom:8px;display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.col-cnt{font-size:12px;color:var(--ink-3);font-weight:500}
+.col-list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:9px;padding-right:2px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:12px 13px;box-shadow:var(--sh-card);transition:border-color .15s,transform .15s}
+.card:hover{border-color:var(--line-2)}
+.card.is-new{border-color:var(--ai);box-shadow:0 0 0 2px var(--ai-soft),var(--sh-card)}
+.card-top{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-3);margin-bottom:6px}
+.card-code{font-weight:600;color:var(--ink-3)}
+.card-title{font-weight:600;font-size:13.5px;line-height:1.45;color:var(--ink);margin-bottom:8px}
+.card-desc{font-size:12px;color:var(--ink-2);line-height:1.45;margin-bottom:9px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card-tags{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;font-size:11.5px;font-weight:500;border:1px solid transparent}
+.tag.bound{background:var(--run-soft);color:var(--run);border-color:var(--run-line)}
+.tag.derived{background:var(--ai-soft);color:var(--ai);border-color:var(--ai-line)}
+.tag.wait{background:var(--wait-soft);color:var(--wait);border-color:var(--wait-line)}
+.tag.done{background:var(--done-soft);color:var(--done);border-color:var(--done-line)}
+.tag.env{background:var(--env-bg);color:var(--env-ink);border-color:var(--env-line)}
+.tag.muted{background:var(--sunken);color:var(--ink-2);border-color:var(--line)}
+.card-foot{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink-3)}
+.card-foot .grow{flex:1}
+.prio-dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.prio-urgent{background:#d93829}
+.prio-high{background:#e0861b}
+.prio-normal{background:#4f79e8}
+.prio-low{background:#94a3b8}
+
+/* 弹窗基础层（禁止失焦自动关闭，支持多级 ESC 栈） */
+.layer{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--scrim);backdrop-filter:blur(4px)}
+.layer[hidden]{display:none}
+.modal{background:var(--surface);color:var(--ink);border-radius:16px;box-shadow:var(--sh-modal);display:flex;flex-direction:column;max-height:calc(100vh - 36px);overflow:hidden;border:1px solid var(--line)}
+.modal-picker{width:min(900px,96vw);height:min(650px,90vh)}
+.modal-form{width:min(680px,96vw);max-height:90vh}
+.modal-chat{width:min(760px,96vw);height:min(610px,88vh)}
+.modal-head{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex:none}
+.modal-head-text{flex:1;min-width:0}
+.modal-head h2{margin:0;font-size:16.5px;font-weight:650;display:flex;align-items:center;gap:8px}
+.modal-sub{margin:3px 0 0;font-size:12.5px;color:var(--ink-3)}
+.modal-foot{padding:13px 20px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;flex:none;background:var(--surface)}
+.modal-foot .grow{flex:1}
+
+/* 步骤一：双栏会话选择器 */
+.picker-body{flex:1;display:grid;grid-template-columns:360px 1fr;min-height:0;overflow:hidden}
+.picker-left{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--col-bg)}
+.picker-tools{padding:12px 14px 10px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
+.search-box{height:34px;padding:0 10px;border-radius:9px;border:1px solid var(--line-2);background:var(--surface);display:flex;align-items:center;gap:7px;color:var(--ink-3)}
+.search-box:focus-within{border-color:var(--ai);box-shadow:0 0 0 2px var(--ai-soft)}
+.search-box input{flex:1;border:none;outline:none;background:transparent;color:var(--ink);font-size:13px;min-width:0}
+.tool-row{display:flex;align-items:center;gap:8px}
+.mini-select{flex:1;height:30px;padding:0 26px 0 9px;border-radius:8px;border:1px solid var(--line-2);background:var(--surface);font-size:12.5px;color:var(--ink);outline:none;appearance:none;background-image:var(--chev);background-repeat:no-repeat;background-position:right 8px center;cursor:pointer}
+.toggle-chip{height:30px;padding:0 9px;border-radius:8px;border:1px solid var(--line-2);background:var(--surface);font-size:12px;color:var(--ink-2);display:inline-flex;align-items:center;gap:5px}
+.toggle-chip.on{border-color:var(--run-line);background:var(--run-soft);color:var(--run)}
+.session-list{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:7px}
+.s-item{text-align:left;width:100%;padding:10px 11px;border-radius:10px;border:1px solid transparent;background:var(--surface);transition:border-color .15s,background .15s,box-shadow .15s;display:flex;flex-direction:column;gap:5px}
+.s-item:hover{border-color:var(--line-2)}
+.s-item.active{border-color:var(--ai);box-shadow:0 0 0 2px var(--ai-soft)}
+.s-item.linked{opacity:.78}
+.s-row1{display:flex;align-items:center;gap:6px}
+.s-title{font-weight:600;font-size:13px;color:var(--ink);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s-time{font-size:11.5px;color:var(--ink-3);flex:none}
+.s-preview{font-size:12px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3)}
+.state-pill{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:550}
+.state-working{background:var(--run-soft);color:var(--run)}
+.state-waiting{background:var(--wait-soft);color:var(--wait)}
+.state-done{background:var(--done-soft);color:var(--done)}
+.state-dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.empty-box{padding:36px 16px;text-align:center;color:var(--ink-3);font-size:13px}
+
+/* 右侧会话预览区 */
+.picker-right{display:flex;flex-direction:column;min-height:0;background:var(--surface)}
+.preview-head{padding:14px 18px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:7px;flex:none}
+.preview-title-row{display:flex;align-items:center;gap:8px}
+.preview-title{font-size:14.5px;font-weight:650;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.preview-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}
+.notice-strip{margin:10px 18px 0;padding:8px 11px;border-radius:9px;font-size:12px;display:flex;align-items:flex-start;gap:7px;flex:none}
+.notice-strip.info{background:var(--run-soft);color:var(--run);border:1px solid var(--run-line)}
+.notice-strip.warn{background:var(--wait-soft);color:var(--wait);border:1px solid var(--wait-line)}
+.msg-feed{flex:1;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:10px}
+.bubble-wrap{display:flex;flex-direction:column;gap:3px}
+.bubble-role{font-size:11.5px;color:var(--ink-3);display:flex;align-items:center;gap:6px}
+.bubble{padding:9px 12px;border-radius:10px;font-size:12.5px;line-height:1.55;white-space:pre-wrap}
+.bubble.user{background:var(--run-soft);border:1px solid var(--run-line);color:var(--ink)}
+.bubble.agent{background:var(--col-bg);border:1px solid var(--line);color:var(--ink)}
+.bubble-tool{font-size:11.5px;color:var(--ink-3);padding:4px 10px;border-left:2px solid var(--line-2);margin:2px 0}
+.loading-pane{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--ink-3);font-size:13px}
+.spin{animation:spin .85s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* 模式选择卡片 */
+.mode-box{padding:12px 18px 14px;border-top:1px solid var(--line);background:var(--col-bg);flex:none}
+.mode-label{font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:8px;display:flex;align-items:center;justify-content:space-between}
+.mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.mode-card{text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line-2);background:var(--surface);display:flex;flex-direction:column;gap:4px;transition:border-color .15s,box-shadow .15s,background .15s}
+.mode-card:hover:not(:disabled){border-color:var(--line-3)}
+.mode-card.active{border-color:var(--ai);background:var(--ai-soft);box-shadow:0 0 0 1px var(--ai)}
+.mode-card:disabled{opacity:.55;background:var(--sunken)}
+.mode-card-h{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:var(--ink)}
+.mode-card p{margin:0;font-size:11.5px;color:var(--ink-2);line-height:1.45}
+
+/* 步骤二：新建任务表单弹窗 */
+.form-body{flex:1;overflow-y:auto;padding:16px 20px 18px;display:flex;flex-direction:column;gap:14px}
+.source-bar{padding:11px 13px;border-radius:11px;border:1px solid var(--line-2);background:var(--col-bg);display:flex;flex-direction:column;gap:9px}
+.source-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.source-name{font-weight:600;font-size:13px;flex:1;min-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mode-seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--surface);border:1px solid var(--line-2);gap:2px}
+.mode-seg button{height:26px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:500;color:var(--ink-2)}
+.mode-seg button.active{background:var(--primary);color:var(--on-primary)}
+.mode-seg button:disabled{opacity:.45}
+
+/* AI 提炼控制条 */
+.extract-bar{padding:10px 12px;border-radius:10px;border:1px solid var(--ai-line);background:var(--ai-soft);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.extract-info{flex:1;min-width:220px;font-size:12.5px;color:var(--ink)}
+.extract-info small{display:block;font-size:11.5px;color:var(--ink-2);margin-top:2px}
+.auto-check{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink-2);cursor:pointer;user-select:none}
+.auto-check input{accent-color:var(--ai);margin:0}
+.conflict-bar{padding:9px 12px;border-radius:9px;border:1px solid var(--wait-line);background:var(--wait-soft);color:var(--wait);font-size:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.conflict-bar span{flex:1}
+
+.fld{display:flex;flex-direction:column;gap:5px}
+.fld-label{font-size:12.5px;font-weight:600;color:var(--ink-2);display:flex;align-items:center;justify-content:space-between}
+.fld-badge{font-size:11px;font-weight:500;padding:1px 7px;border-radius:999px;background:var(--sunken);color:var(--ink-3)}
+.fld-badge.ai{background:var(--ai-soft);color:var(--ai)}
+.fld-badge.edited{background:var(--wait-soft);color:var(--wait)}
+.inp,.txt,.sel{width:100%;border:1px solid var(--line-2);border-radius:9px;background:var(--surface);color:var(--ink);padding:8px 11px;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s}
+.inp:focus,.txt:focus,.sel:focus{border-color:var(--ai);box-shadow:0 0 0 2px var(--ai-soft)}
+.txt{min-height:86px;resize:vertical;line-height:1.55}
+.sel{height:36px;padding:0 30px 0 10px;appearance:none;background-image:var(--chev);background-repeat:no-repeat;background-position:right 10px center;cursor:pointer}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+
+/* 验收标准列表 */
+.accept-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.accept-row{display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:9px;border:1px solid var(--line);background:var(--col-bg)}
+.accept-row input[type="text"]{flex:1;border:none;background:transparent;outline:none;font-size:13px;color:var(--ink)}
+.accept-row .rm{width:24px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-3)}
+.accept-row .rm:hover{background:var(--hover);color:var(--danger)}
+.accept-add{display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:9px;border:1px dashed var(--line-2);background:var(--surface)}
+.accept-add input{flex:1;border:none;background:transparent;outline:none;font-size:12.5px}
+.worktree-check{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-2);cursor:pointer;user-select:none}
+.worktree-check input{accent-color:var(--primary);margin:0}
+.foot-note{font-size:12px;color:var(--ink-3);display:inline-flex;align-items:center;gap:5px}
+
+/* 会话内一句话提示词演示弹窗 */
+.chat-body{flex:1;display:flex;flex-direction:column;min-height:0}
+.chat-stream{flex:1;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:12px}
+.mcp-card{padding:11px 13px;border-radius:10px;border:1px solid var(--done-line);background:var(--done-soft);display:flex;flex-direction:column;gap:6px;font-size:12.5px}
+.mcp-card-h{display:flex;align-items:center;gap:6px;font-weight:650;color:var(--done)}
+.mcp-kv{display:grid;grid-template-columns:76px 1fr;gap:4px 8px;font-size:12px;color:var(--ink-2)}
+.mcp-kv b{color:var(--ink);font-weight:600}
+.chat-quick{padding:12px 20px 16px;border-top:1px solid var(--line);background:var(--col-bg);display:flex;flex-direction:column;gap:8px;flex:none}
+.chat-quick-label{font-size:12px;color:var(--ink-3)}
+.quick-btns{display:flex;gap:8px;flex-wrap:wrap}
+
+/* Toast */
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:90;background:var(--primary);color:var(--on-primary);padding:9px 16px;border-radius:10px;font-size:13px;font-weight:500;box-shadow:0 10px 28px rgba(0,0,0,.22);display:flex;align-items:center;gap:8px}
+.toast[hidden]{display:none}
+
+@media (max-width:960px){
+  .board{grid-template-columns:repeat(2,minmax(0,1fr));overflow-y:auto}
+  .picker-body{grid-template-columns:1fr}
+  .picker-left{max-height:260px;border-right:none;border-bottom:1px solid var(--line)}
+  .proto-hint{display:none}
+}
+@media (max-width:600px){
+  .board{grid-template-columns:1fr}
+  .mode-grid,.grid-2,.grid-3{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body data-default-app="agy">
+
+<!-- 原型导航条：三端切换 + 主题切换 + 会话内提示词演示 -->
+<nav class="proto-bar" aria-label="原型控制栏">
+  <span class="proto-label">插件切换</span>
+  <div class="app-tabs" role="tablist" aria-label="三端插件">
+    <button type="button" class="app-tab" data-app="orca" role="tab">Orca Tasks</button>
+    <button type="button" class="app-tab" data-app="codex" role="tab">Codex Tasks</button>
+    <button type="button" class="app-tab" data-app="agy" role="tab">Agy Tasks</button>
+  </div>
+  <button type="button" class="proto-pill accent" id="openChatDemoBtn"></button>
+  <span class="proto-spacer"></span>
+  <span class="proto-hint">按 Esc 仅关闭最上层弹窗 · 点击遮罩不关闭</span>
+  <button type="button" class="proto-pill" id="themeBtn"></button>
+</nav>
+
+<div class="shell">
+  <!-- 看板顶栏（完全对齐三端现有顶栏布局） -->
+  <header class="top-header">
+    <div class="title-wrap">
+      <div class="title-line">
+        <h1>任务看板</h1>
+        <span class="app-badge" id="appBadge">Orca</span>
+      </div>
+      <div class="summary-line" id="summaryLine"></div>
+    </div>
+    <button type="button" class="btn ghost" id="refreshEnvBtn"></button>
+    <button type="button" class="btn ghost" id="batchBtn"></button>
+    <button type="button" class="btn session-btn" id="fromSessionBtn"></button>
+    <button type="button" class="btn prompt-btn" id="promptBtn"></button>
+    <button type="button" class="btn ghost" id="archiveBtn"></button>
+    <div class="btn-split">
+      <button type="button" class="split-main" id="manualNewBtn"></button>
+      <button type="button" class="split-cfg" id="defaultsBtn" aria-label="新建任务默认设置" title="新建任务默认设置"></button>
+    </div>
+  </header>
+
+  <div class="sub-bar">
+    <div class="seg">
+      <span class="on" id="segBoard"></span>
+      <span id="segList"></span>
+      <span id="segTime"></span>
+    </div>
+    <span class="proto-spacer"></span>
+    <span style="font-size:12px;color:var(--ink-3)" id="sourceSummary"></span>
+  </div>
+
+  <div class="guide-banner">
+    <span id="guideIcon"></span>
+    <span class="grow">点击右上角 <strong>「从会话建单」</strong> 体验完整流程：选择已有会话 → 对比「绑定追踪 / 派生新任务」→ 体验「本地规则秒填」与「AI 提炼」差异，提交后卡片会实时落入下方看板。</span>
+    <button type="button" class="btn sm outline" id="quickTryBtn">立即体验</button>
+  </div>
+
+  <!-- 看板四列 -->
+  <main class="board" id="board"></main>
+</div>
+
+<!-- 弹窗一：选择已有会话 -->
+<div class="layer" id="pickerLayer" hidden>
+  <section class="modal modal-picker" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
+    <div class="modal-head">
+      <div class="modal-head-text">
+        <h2 id="pickerTitle"></h2>
+        <p class="modal-sub" id="pickerSub"></p>
+      </div>
+      <button type="button" class="icon-btn" id="pickerCloseBtn" aria-label="关闭"></button>
+    </div>
+    <div class="picker-body">
+      <div class="picker-left">
+        <div class="picker-tools">
+          <label class="search-box">
+            <span id="searchIcon"></span>
+            <input type="text" id="sessionSearch" placeholder="搜索会话标题、首句或项目名" autocomplete="off">
+          </label>
+          <div class="tool-row">
+            <select class="mini-select" id="projectFilter" aria-label="按项目筛选"></select>
+            <button type="button" class="toggle-chip on" id="hideLinkedBtn"></button>
+          </div>
+        </div>
+        <div class="session-list scroll" id="sessionList"></div>
+      </div>
+      <div class="picker-right" id="previewPane"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="foot-note" id="pickerFootNote"></span>
+      <span class="grow"></span>
+      <button type="button" class="btn outline" id="pickerCancelBtn">取消</button>
+      <button type="button" class="btn primary" id="pickerNextBtn"></button>
+    </div>
+  </section>
+</div>
+
+<!-- 弹窗二：新建任务（由已有会话预填） -->
+<div class="layer" id="formLayer" hidden>
+  <section class="modal modal-form" role="dialog" aria-modal="true" aria-labelledby="formTitle">
+    <div class="modal-head">
+      <div class="modal-head-text">
+        <h2 id="formTitle"></h2>
+        <p class="modal-sub" id="formSub"></p>
+      </div>
+      <button type="button" class="icon-btn" id="formCloseBtn" aria-label="关闭"></button>
+    </div>
+    <div class="form-body scroll">
+      <!-- 来源会话条（仅从会话进入时展示） -->
+      <div class="source-bar" id="sourceBar">
+        <div class="source-top">
+          <span class="tag muted" id="sourceTag"></span>
+          <span class="source-name" id="sourceName"></span>
+          <button type="button" class="btn sm outline" id="changeSessionBtn">更换会话</button>
+        </div>
+        <div class="source-top">
+          <span style="font-size:12px;color:var(--ink-3)">生成方式</span>
+          <div class="mode-seg" role="radiogroup" aria-label="生成方式">
+            <button type="button" id="segAttach" data-mode="attach">绑定并追踪该会话</button>
+            <button type="button" id="segDerive" data-mode="derive">派生为独立新任务</button>
+          </div>
+          <span style="font-size:11.5px;color:var(--ink-3)" id="modeHintInline"></span>
+        </div>
+      </div>
+
+      <!-- 提炼状态条 -->
+      <div class="extract-bar" id="extractBar">
+        <div class="extract-info" id="extractInfo"></div>
+        <label class="auto-check" title="勾选后，下次选中会话进入表单时将自动触发 AI 提炼">
+          <input type="checkbox" id="autoExtractChk">
+          <span>进入时自动提炼</span>
+        </label>
+        <button type="button" class="btn sm outline" id="restoreRuleBtn" hidden>还原规则初稿</button>
+        <button type="button" class="btn sm primary" id="aiExtractBtn"></button>
+      </div>
+
+      <!-- 用户手动修改防覆盖提示条 -->
+      <div class="conflict-bar" id="conflictBar" hidden>
+        <span id="conflictText"></span>
+        <button type="button" class="btn sm outline" id="applyAiConflictBtn">应用 AI 建议</button>
+        <button type="button" class="btn sm ghost" id="dismissConflictBtn">保留手写</button>
+      </div>
+
+      <!-- 任务名称 -->
+      <label class="fld">
+        <span class="fld-label">
+          <span>任务名称</span>
+          <span class="fld-badge" id="titleBadge">本地规则</span>
+        </span>
+        <input class="inp" id="fTitle" maxlength="120" placeholder="用一句话写清要完成什么">
+      </label>
+
+      <!-- 任务描述 -->
+      <label class="fld">
+        <span class="fld-label">
+          <span>任务描述</span>
+          <span class="fld-badge" id="descBadge">本地规则</span>
+        </span>
+        <textarea class="txt scroll" id="fDesc" placeholder="补充背景、范围、交付物与约束"></textarea>
+      </label>
+
+      <!-- 验收标准 -->
+      <div class="fld">
+        <span class="fld-label">
+          <span>验收标准（按回车新增）</span>
+          <span class="fld-badge" id="acceptBadge">本地规则</span>
+        </span>
+        <ul class="accept-list" id="acceptList"></ul>
+        <div class="accept-add">
+          <span id="addAcceptIcon" style="color:var(--ink-3);display:inline-flex"></span>
+          <input type="text" id="newAcceptInput" maxlength="300" placeholder="添加一条可验证的验收标准，按回车确认">
+        </div>
+      </div>
+
+      <!-- 项目与工作区 -->
+      <div class="grid-2">
+        <label class="fld">
+          <span class="fld-label"><span>项目</span></span>
+          <select class="sel" id="fProject"></select>
+        </label>
+        <label class="fld">
+          <span class="fld-label"><span>工作区 / 分支</span></span>
+          <select class="sel" id="fWorkspace"></select>
+        </label>
+      </div>
+
+      <!-- 动态配置行：Orca 显示 Agent/模型/优先级，Codex 和 Agy 显示 模型/权限/优先级 -->
+      <div class="grid-3" id="metaRow"></div>
+    </div>
+
+    <div class="modal-foot">
+      <div id="formFootLeft"></div>
+      <span class="grow"></span>
+      <button type="button" class="btn outline" id="formCancelBtn">取消</button>
+      <button type="button" class="btn outline" id="formSaveOnlyBtn" hidden>仅创建</button>
+      <button type="button" class="btn primary" id="formSubmitBtn"></button>
+    </div>
+  </section>
+</div>
+
+<!-- 弹窗三：会话内一句话提示词建单演示 -->
+<div class="layer" id="chatDemoLayer" hidden>
+  <section class="modal modal-chat" role="dialog" aria-modal="true" aria-labelledby="chatDemoTitle">
+    <div class="modal-head">
+      <div class="modal-head-text">
+        <h2 id="chatDemoTitle"></h2>
+        <p class="modal-sub">互补路径：当你正好就在当前会话窗口里聊天时，直接一句话调用 MCP create_task，无需切看板</p>
+      </div>
+      <button type="button" class="icon-btn" id="chatDemoCloseBtn" aria-label="关闭"></button>
+    </div>
+    <div class="chat-body">
+      <div class="chat-stream scroll" id="chatStream"></div>
+      <div class="chat-quick">
+        <span class="chat-quick-label">点击下方任意一句话，模拟在当前会话中直接建单（结果会实时同步到看板）：</span>
+        <div class="quick-btns">
+          <button type="button" class="btn sm outline" id="chatCmdBind"></button>
+          <button type="button" class="btn sm outline" id="chatCmdDerive"></button>
+          <button type="button" class="btn sm ghost" id="chatCmdReset">重置对话</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script>
+/** 图标路径表（精简 Lucide 矢量路径，自包含零外链） */
+const ICONS = {
+  'plus': '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  'search': '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  'sparkles': '<path d="M11 3a1 1 0 0 1 2 0l1 5.4a2 2 0 0 0 1.6 1.6l5.4 1a1 1 0 0 1 0 2l-5.4 1a2 2 0 0 0-1.6 1.6l-1 5.4a1 1 0 0 1-2 0l-1-5.4A2 2 0 0 0 8.4 14L3 13a1 1 0 0 1 0-2l5.4-1A2 2 0 0 0 10 8.4z"/>',
+  'message-plus': '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.7-.3-3.9-.9L3 21l1.9-5.6A8.5 8.5 0 1 1 21 11.5z"/><path d="M12 8v6"/><path d="M9 11h6"/>',
+  'message': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  'link': '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  'git-branch': '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  'folder': '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  'archive': '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  'sliders': '<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>',
+  'refresh': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  'list-checks': '<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/>',
+  'columns': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  'list': '<path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/>',
+  'gantt': '<path d="M6 5h12"/><path d="M4 12h10"/><path d="M12 19h8"/>',
+  'bot': '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  'server': '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
+  'check': '<path d="M20 6 9 17l-5-5"/>',
+  'circle-check': '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
+  'info': '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  'alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.3 17.7-1.4 1.4"/><path d="m19.1 4.9-1.4 1.4"/>',
+  'moon': '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  'play': '<polygon points="6 3 20 12 6 21 6 3"/>',
+  'loader': '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  'copy-plus': '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/><path d="M15 12v6"/><path d="M12 15h6"/>',
+  'eye-off': '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/>',
+  'send': '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>'
+}
+
+/** 渲染内联矢量图标 */
+function ic(name, cls = '') {
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`
+}
+
+/** 构造三端模拟数据，突出各端真实的会话来源、模型与权限差异 */
+const APPS = {
+  orca: {
+    name: 'Orca Tasks',
+    short: 'Orca',
+    prefix: 'ORC',
+    hasRemote: true,
+    sourceLabel: '来源：orca agent list（本机 + 已配对远程环境）',
+    pickerSub: '从 Orca 本机或远程环境的已有会话中导入，只读拉取记录，绝不打断正在运行的会话',
+    projects: [
+      { id: 'p-orca', name: 'orca-tasks', branches: ['main', 'feat/session-import'] },
+      { id: 'p-mbm', name: 'MBM 监控智能体', env: '10.18.2.153', branches: ['main', 'fix/alert-dedup'] },
+      { id: 'p-aps', name: 'aps-agent', branches: ['develop', 'feat/schedule-grid'] }
+    ],
+    agents: ['Codex', 'Claude Code', 'Antigravity'],
+    models: {
+      'Codex': ['默认模型', 'GPT-5.4', 'GPT-5.4-mini'],
+      'Claude Code': ['默认模型', 'Claude Sonnet 4.6', 'Claude Opus 4.6'],
+      'Antigravity': ['默认模型', 'Gemini 4 Neon', 'Gemini 4 Carbon']
+    },
+    tasks: [
+      { id: 'o1', no: 18, status: 'todo', title: '补充远程工作区掉线重连提示文案', desc: '当远程服务器离线时，在卡片上展示清晰的重连指引。', project: 'orca-tasks', branch: 'main', agent: 'Codex', priority: 'normal' },
+      { id: 'o2', no: 19, status: 'running', title: '修复监控告警重复推送问题', desc: '按设备编号和规则类型在 5 分钟窗口内去重。', project: 'MBM 监控智能体', env: '10.18.2.153', branch: 'fix/alert-dedup', agent: 'Claude Code', priority: 'high', boundSessionId: 'orca-s4' },
+      { id: 'o3', no: 17, status: 'pending', title: '验收看板批量删除二次确认弹窗', desc: '确认区分独占会话与共享会话的提示文案。', project: 'orca-tasks', branch: 'main', agent: 'Antigravity', priority: 'normal', waitNote: '已补充单测并通过，请确认弹窗提示文案' },
+      { id: 'o4', no: 16, status: 'done', title: '统一三端新建任务默认配置持久化', desc: '保存默认 Agent、模型、推理等级和优先级。', project: 'orca-tasks', branch: 'main', agent: 'Codex', priority: 'low' }
+    ],
+    sessions: [
+      {
+        id: 'orca-s1',
+        rawTitle: 'orca-tasks',
+        fallbackTitle: '帮我排查一下新建任务弹窗在窄屏下底部按钮换行的问题',
+        state: 'working',
+        stateText: '进行中',
+        project: 'orca-tasks',
+        branch: 'feat/session-import',
+        agent: 'Codex',
+        model: 'GPT-5.4',
+        kind: '聊天会话',
+        updated: '刚刚',
+        turns: 9,
+        truncated100: false,
+        messages: [
+          { role: 'user', text: '帮我排查一下新建任务弹窗在窄屏下底部按钮换行的问题，顺便看看能不能把表单改窄一点。' },
+          { role: 'tool', text: '读取 3 个文件 · 搜索 2 次样式定义' },
+          { role: 'agent', text: '定位到 src/editor/forms.tsx 底部按钮栏没有设置 flex-wrap 和最小间距，宽度小于 520px 时会挤压「在独立工作树中执行」复选框。' },
+          { role: 'user', text: '不用把整个表单改窄，桌面端保持 600px 宽就行。重点是窄屏下底栏自适应不溢出，另外验收标准那一行太长时别撑破弹窗。记得补个 CSS 回归验证。' },
+          { role: 'agent', text: '明白，已保持桌面 600px 宽度，正在调整窄屏底栏响应式排版并修复验收标准长文本折行，随后运行前端构建和样式检查。' }
+        ],
+        ruleDraft: {
+          title: '帮我排查一下新建任务弹窗在窄屏下底部按钮换行的问题',
+          desc: '帮我排查一下新建任务弹窗在窄屏下底部按钮换行的问题，顺便看看能不能把表单改窄一点。\n补充要求：不用把整个表单改窄，桌面端保持 600px 宽度，窄屏下底栏自适应不溢出，验收标准长文本不撑破弹窗。',
+          accept: ['窄屏下底栏自适应不溢出', '验收标准长文本不撑破弹窗', '补充 CSS 回归验证']
+        },
+        aiDraft: {
+          attach: {
+            title: '修复新建任务弹窗窄屏底栏溢出与验收项折行',
+            desc: '保持桌面端新建任务弹窗 600px 宽度不变，修复宽度小于 520px 时底栏按钮与工作树勾选框挤压换行的问题，并约束验收标准长文本折行避免撑破弹窗布局。',
+            accept: [
+              '桌面端新建任务弹窗保持 600px 宽度不变',
+              '窗口宽度小于 520px 时底栏按钮与复选框排版整齐且无横向溢出',
+              '超长验收标准文本自动折行，不撑破弹窗容器',
+              '前端构建与样式回归验证通过'
+            ]
+          },
+          derive: {
+            title: '修复新建任务弹窗窄屏底栏溢出与验收项折行',
+            desc: '涉及文件 src/editor/forms.tsx 与对应样式表：保持桌面端弹窗 600px 宽度不变，修复宽度小于 520px 时底栏按钮挤压工作树复选框的问题，同时处理验收标准输入行超长文本的自动折行与溢出控制。',
+            accept: [
+              '桌面端新建任务弹窗宽度维持 600px，原有排版无回归',
+              '窄屏（<520px）下底栏按钮与复选框自适应布局且不产生横向滚动条',
+              '验收标准输入超长文本时正常换行，不撑破弹窗边界',
+              '完成前端构建并验证浅色/深色主题下显示正常'
+            ]
+          }
+        }
+      },
+      {
+        id: 'orca-s2',
+        rawTitle: 'APS 排程看板导出方案讨论',
+        fallbackTitle: '讨论一下排程看板导出 Excel 的方案',
+        state: 'done',
+        stateText: '已结束',
+        project: 'aps-agent',
+        branch: 'feat/schedule-grid',
+        agent: 'Antigravity',
+        model: 'Gemini 4 Neon',
+        kind: '聊天会话',
+        updated: '18 分钟前',
+        turns: 26,
+        truncated100: true,
+        messages: [
+          { role: 'user', text: '我们讨论一下排程看板导出 Excel 的方案，一开始想纯前端用 SheetJS 导出。' },
+          { role: 'agent', text: '对比了前端 SheetJS 和后端 Apache POI：排程数据超过 5 万行且需要保留合并单元格与冻结首行，建议改为后端流式导出（SXSSFWorkbook）。' },
+          { role: 'user', text: '同意，放弃前端导出！改成后端接口 /api/schedule/export 流式导出 xlsx，按当前筛选条件（产线、日期范围、状态）导出，文件命名带时间戳，表头冻结第一行。' },
+          { role: 'agent', text: '方案已敲定：后端新增流式导出接口，保留筛选参数并设置 10 万行上限保护，前端工具栏增加「导出 Excel」按钮与下载进度提示。' }
+        ],
+        ruleDraft: {
+          title: 'APS 排程看板导出方案讨论',
+          desc: '讨论排程看板导出 Excel 方案，放弃前端 SheetJS，改为后端接口 /api/schedule/export 流式导出 xlsx，按产线、日期范围、状态筛选，文件名带时间戳，冻结首行。',
+          accept: ['按产线、日期范围、状态筛选导出', '表头冻结第一行']
+        },
+        aiDraft: {
+          attach: {
+            title: '实现 APS 排程看板后端流式 Excel 导出',
+            desc: '按最终确认方案放弃前端导出，新增后端流式 xlsx 导出接口并对接前端导出按钮，支持按当前筛选条件导出并冻结首行表头。',
+            accept: [
+              '新增 /api/schedule/export 接口，使用 SXSSFWorkbook 流式导出 xlsx',
+              '支持产线、日期范围、状态筛选条件透传，超过 10 万行给出明确上限提示',
+              '导出文件首行表头冻结，文件名包含导出时间戳',
+              '前端工具栏点击「导出 Excel」可正常触发下载并展示状态反馈'
+            ]
+          },
+          derive: {
+            title: '实现 APS 排程看板后端流式 Excel 导出',
+            desc: '基于讨论结论实施排程看板导出功能：放弃前端 SheetJS，改为后端新增 /api/schedule/export（SXSSFWorkbook 流式写入，设 10 万行上限保护），透传产线、日期范围与状态筛选参数；导出文件冻结首行且文件名附带时间戳；前端工具栏新增「导出 Excel」按钮及下载态提示。',
+            accept: [
+              '后端实现 /api/schedule/export 流式导出，支持产线/日期/状态筛选且兼容大数据量不 OOM',
+              '导出的 xlsx 文件首行冻结、列名完整，文件名包含时间戳',
+              '前端工具栏按钮在导出期间防重复点击并展示下载状态提示',
+              '补充接口单测覆盖空数据、常规筛选及超上限场景'
+            ]
+          }
+        }
+      },
+      {
+        id: 'orca-s3',
+        rawTitle: '远程告警通知模板调整',
+        fallbackTitle: '检查远程监控服务器上的告警卡片字段',
+        state: 'waiting',
+        stateText: '等你确认',
+        project: 'MBM 监控智能体',
+        env: '10.18.2.153',
+        branch: 'main',
+        agent: 'Claude Code',
+        model: 'Claude Sonnet 4.6',
+        kind: '聊天会话',
+        updated: '42 分钟前',
+        turns: 7,
+        truncated100: false,
+        messages: [
+          { role: 'user', text: '把远程环境 153 上监控告警卡片里的主机 IP 和容器名补齐，方便值班一眼看出来是哪台机器。' },
+          { role: 'tool', text: '读取 4 个文件 · 修改 2 次文件' },
+          { role: 'agent', text: '已补充主机 IP 与容器名字段。请确认：容器恢复正常后，是否要在通知里附带本次故障持续时长？' }
+        ],
+        ruleDraft: {
+          title: '远程告警通知模板调整',
+          desc: '把远程环境 153 上监控告警卡片里的主机 IP 和容器名补齐，方便值班一眼看出来是哪台机器。当前待确认：恢复通知是否附带故障持续时长。',
+          accept: ['告警卡片展示主机 IP 与容器名']
+        },
+        aiDraft: {
+          attach: {
+            title: '补齐远程监控告警卡片的主机 IP 与容器名',
+            desc: '在 10.18.2.153 环境的监控告警模板中补充主机 IP 和容器名称展示，待确认恢复通知是否附带故障持续时长。',
+            accept: [
+              '触发告警卡片正确展示目标主机 IP 与容器名称',
+              '确认并落实恢复通知中的故障持续时长展示规则',
+              '模板渲染兼容无容器名的宿主机告警场景'
+            ]
+          },
+          derive: {
+            title: '补齐远程监控告警卡片的主机 IP 与容器名',
+            desc: '针对远程环境 10.18.2.153 的 MBM 监控智能体，修改告警通知模板以展示主机 IP 与容器名，并处理宿主机无容器名时的兜底显示，同时明确恢复通知是否包含故障持续时长。',
+            accept: [
+              '容器类告警卡片显示完整主机 IP 与容器名',
+              '非容器告警不出现空标签或 undefined',
+              '恢复通知按最终确认口径输出故障持续时长'
+            ]
+          }
+        }
+      },
+      {
+        id: 'orca-s4',
+        rawTitle: 'ORC-019 修复监控告警重复推送问题',
+        fallbackTitle: '排查监控告警 5 分钟内重复发消息的原因',
+        state: 'working',
+        stateText: '进行中',
+        project: 'MBM 监控智能体',
+        env: '10.18.2.153',
+        branch: 'fix/alert-dedup',
+        agent: 'Claude Code',
+        model: 'Claude Sonnet 4.6',
+        kind: '聊天会话',
+        updated: '6 分钟前',
+        turns: 11,
+        linkedTaskCode: 'ORC-019',
+        truncated100: false,
+        messages: [
+          { role: 'user', text: '排查监控告警 5 分钟内重复推送的原因，并按设备编号 + 规则类型做去重窗口。' },
+          { role: 'agent', text: '已定位到轮询任务并发触发导致去重键未加分布式锁，正在补充去重缓存与单元测试。' }
+        ],
+        ruleDraft: {
+          title: '排查监控告警 5 分钟内重复推送的原因',
+          desc: '按设备编号和规则类型在 5 分钟窗口内去重，修复并发轮询导致的重复推送。',
+          accept: ['同一设备同规则 5 分钟内仅推送一次']
+        },
+        aiDraft: {
+          attach: {
+            title: '修复监控告警重复推送问题',
+            desc: '针对并发轮询导致的重复告警，按设备编号与规则类型增加 5 分钟去重窗口并补充单元测试。',
+            accept: ['同一设备同规则 5 分钟内仅推送一次', '并发轮询场景下不出现重复通知', '补充自动化单元测试']
+          },
+          derive: {
+            title: '补充监控告警去重锁与压测验证',
+            desc: '基于 ORC-019 排查结论，为监控告警去重窗口补充并发锁保护与边界压测，确保多实例轮询不产生重复通知。',
+            accept: ['并发轮询压测下无重复告警推送', '超过 5 分钟静默期后可正常再次告警', '补充回归单元测试']
+          }
+        }
+      }
+    ]
+  },
+
+  codex: {
+    name: 'Codex Tasks',
+    short: 'Codex',
+    prefix: 'CDX',
+    hasRemote: false,
+    sourceLabel: '来源：codex app-server thread/list（只读长连接，支持全量 turns）',
+    pickerSub: '通过只读连接枚举本机 Codex 历史线程，读取全量对话且不占用写锁；AI 提炼临时线程用完自动清理',
+    projects: [
+      { id: 'p-cdx', name: 'codex-tasks', branches: ['main', 'feat/session-import'] },
+      { id: 'p-mom', name: 'mom-backend', branches: ['uat', 'fix/workorder-lock'] }
+    ],
+    models: ['默认模型', 'GPT-5.4', 'GPT-5.4-mini'],
+    accessList: ['请求批准', '替我审批', '完全访问'],
+    tasks: [
+      { id: 'c1', no: 14, status: 'todo', title: '优化工作区 Git 变更统计防抖间隔', desc: '减少高频写入时的重复 diff 调用。', project: 'codex-tasks', branch: 'main', model: 'GPT-5.4', access: '请求批准', priority: 'normal' },
+      { id: 'c2', no: 15, status: 'running', title: '修复工单派工并发锁超时问题', desc: '将行锁范围收敛到工单主表主键。', project: 'mom-backend', branch: 'fix/workorder-lock', model: 'GPT-5.4', access: '替我审批', priority: 'urgent', boundSessionId: 'cdx-s3' },
+      { id: 'c3', no: 13, status: 'done', title: '支持任务删除时自动清理独占线程', desc: '删除任务前校验是否被其他任务共享。', project: 'codex-tasks', branch: 'main', model: 'GPT-5.4', access: '请求批准', priority: 'normal' }
+    ],
+    sessions: [
+      {
+        id: 'cdx-s1',
+        rawTitle: '排查 thread/read 大会话内存占用',
+        fallbackTitle: '帮我看看 Codex 长线程读取为什么变慢',
+        state: 'done',
+        stateText: '已结束',
+        project: 'codex-tasks',
+        branch: 'feat/session-import',
+        model: 'GPT-5.4',
+        access: '请求批准',
+        kind: 'Codex 线程',
+        updated: '12 分钟前',
+        turns: 19,
+        messages: [
+          { role: 'user', text: '帮我分析下 codex-tasks 读取超长 thread 时为什么界面偶尔卡顿，先别改代码。' },
+          { role: 'tool', text: '读取 service.ts · items.ts' },
+          { role: 'agent', text: '原因有两点：1) detail() 每次返回全量 tool 日志未截断；2) toMessages 在消息超过 60 条时没有做增量 diff。' },
+          { role: 'user', text: '好，那我们定个改造方案：保留最近 50 条可见消息，把连续同类 tool 调用折叠合并，并且只在 updatedAt 变化时重读 thread/read。' },
+          { role: 'agent', text: '方案明确，预计涉及 src/service/items.ts 和 src/service/service.ts，改完可以跑 npm test 验证。' }
+        ],
+        ruleDraft: {
+          title: '排查 thread/read 大会话内存占用',
+          desc: '分析 codex-tasks 读取超长 thread 卡顿问题。改造方案：保留最近 50 条可见消息，折叠连续同类 tool 调用，仅在 updatedAt 变化时重读 thread/read。',
+          accept: ['保留最近 50 条可见消息', '折叠连续同类 tool 调用', '仅在 updatedAt 变化时重读']
+        },
+        aiDraft: {
+          attach: {
+            title: '优化 Codex 长线程读取与消息折叠性能',
+            desc: '针对超长 thread 读取卡顿问题，限制详情返回最近 50 条可见消息、合并连续同类工具调用，并仅在线程 updatedAt 变化时触发 thread/read。',
+            accept: [
+              '任务详情仅保留最近 50 条可见消息，避免大 payload 阻塞渲染',
+              '连续同类工具调用自动折叠为单条摘要',
+              '线程 updatedAt 未变化时不重复触发 thread/read',
+              'npm test 全量自动化测试通过'
+            ]
+          },
+          derive: {
+            title: '优化 Codex 长线程读取与消息折叠性能',
+            desc: '修改 src/service/items.ts 与 src/service/service.ts：对超长 thread 的消息列表仅保留最近 50 条可见消息，将连续同类 tool 调用合并折叠，并在轮询阶段严格依据 thread.updatedAt 变更再调用 thread/read，降低内存与渲染卡顿。',
+            accept: [
+              '超长 thread 的 detail 消息上限控制在 50 条且保留最新结论',
+              '连续读取/搜索/编辑类 tool 记录正确折叠合并',
+              '轮询检查时 updatedAt 未变动不发起多余 thread/read 请求',
+              '补充长线程单元测试且 npm test 全量通过'
+            ]
+          }
+        }
+      },
+      {
+        id: 'cdx-s2',
+        rawTitle: '补齐工单状态回写幂等校验',
+        fallbackTitle: '工单报工接口重复回调导致数量翻倍',
+        state: 'working',
+        stateText: '进行中',
+        project: 'mom-backend',
+        branch: 'uat',
+        model: 'GPT-5.4',
+        access: '替我审批',
+        kind: 'Codex 线程',
+        updated: '3 分钟前',
+        turns: 6,
+        messages: [
+          { role: 'user', text: '产线 MES 报工回调偶尔重试两次，导致完工数量累加了两遍，帮我给 /api/workorder/report 加幂等校验。' },
+          { role: 'tool', text: '搜索 WorkOrderReportController · 读取 3 个文件' },
+          { role: 'agent', text: '正在基于回调单号 callbackId 增加唯一约束与幂等拦截逻辑，重复回调直接返回首次成功结果而不累加数量。' }
+        ],
+        ruleDraft: {
+          title: '补齐工单状态回写幂等校验',
+          desc: '产线 MES 报工回调偶尔重试两次导致完工数量累加两遍，给 /api/workorder/report 加幂等校验。',
+          accept: ['重复回调不累加完工数量']
+        },
+        aiDraft: {
+          attach: {
+            title: '为工单报工回调接口增加幂等校验',
+            desc: '在 /api/workorder/report 接口基于 callbackId 增加幂等拦截与唯一约束，防止 MES 重复回调导致完工数量重复累加。',
+            accept: [
+              '相同 callbackId 重复提交时返回首次处理结果且不重复累加数量',
+              '不同 callbackId 的正常报工流程不受影响',
+              '补充并发重复回调的单元测试覆盖'
+            ]
+          },
+          derive: {
+            title: '为工单报工回调接口增加幂等校验',
+            desc: '修改 mom-backend 的 WorkOrderReportController 及报工流水表：基于 callbackId 建立唯一约束与幂等拦截逻辑，确保 MES 回调重试时不重复累加完工数量并幂等返回成功响应。',
+            accept: [
+              '重复 callbackId 请求返回一致响应且完工数量不翻倍',
+              '数据库唯一约束或幂等记录兼容原地升级迁移',
+              '补充单测验证正常报工与重复回调场景'
+            ]
+          }
+        }
+      },
+      {
+        id: 'cdx-s3',
+        rawTitle: 'CDX-015 修复工单派工并发锁超时问题',
+        fallbackTitle: '排查高并发派工时数据库锁等待超时',
+        state: 'working',
+        stateText: '进行中',
+        project: 'mom-backend',
+        branch: 'fix/workorder-lock',
+        model: 'GPT-5.4',
+        access: '替我审批',
+        kind: 'Codex 线程',
+        updated: '5 分钟前',
+        turns: 14,
+        linkedTaskCode: 'CDX-015',
+        messages: [
+          { role: 'user', text: '排查高并发派工时数据库锁等待超时，把行锁收敛到工单主表主键。' },
+          { role: 'agent', text: '已定位到范围更新触发了间隙锁，正在改为按主键排序批量更新。' }
+        ],
+        ruleDraft: {
+          title: '排查高并发派工时数据库锁等待超时',
+          desc: '把行锁收敛到工单主表主键，消除范围更新引发的间隙锁。',
+          accept: ['高并发派工不再触发锁等待超时']
+        },
+        aiDraft: {
+          attach: {
+            title: '修复工单派工并发锁超时问题',
+            desc: '将派工事务中的范围更新改为按工单主键排序精确加锁，消除间隙锁导致的超时。',
+            accept: ['消除范围更新间隙锁', '并发派工压测无锁等待超时']
+          },
+          derive: {
+            title: '补充工单派工并发锁压测脚本',
+            desc: '基于 CDX-015 的主键加锁改造，编写高并发派工压测脚本并验证锁等待耗时指标。',
+            accept: ['压测并发 50 线程无死锁和超时', '输出耗时对比报告']
+          }
+        }
+      }
+    ]
+  },
+
+  agy: {
+    name: 'Agy Tasks',
+    short: 'Agy',
+    prefix: 'AGY',
+    hasRemote: false,
+    sourceLabel: '来源：agy acp session/list（自动过滤内部探针会话，按需读取正文）',
+    pickerSub: '先加载轻量会话列表，点选后再按需重放正文；若原会话目录尚未加入看板，可一键自动关联',
+    projects: [
+      { id: 'p-agy', name: 'agy-tasks', branches: ['main', 'feat/session-import'] },
+      { id: 'p-docs', name: 'mbm-portal-web', branches: ['main', 'feat/skin-sync'] }
+    ],
+    models: ['默认模型', 'Gemini 4 Neon', 'Gemini 4 Carbon'],
+    accessList: ['逐项确认', '自动改文件', '自动执行', '完全放行'],
+    tasks: [
+      { id: 'a1', no: 11, status: 'todo', title: '优化弹窗关闭后焦点归还逻辑', desc: '确保关闭所有二级弹窗后触发按钮恢复常态。', project: 'agy-tasks', branch: 'main', model: 'Gemini 4 Neon', access: '逐项确认', priority: 'normal' },
+      { id: 'a2', no: 12, status: 'pending', title: '验收双皮肤切换保留表单草稿', desc: '工业蓝与赛意红切换后不丢已填内容。', project: 'mbm-portal-web', branch: 'feat/skin-sync', model: 'Gemini 4 Neon', access: '自动改文件', priority: 'high', waitNote: '已完成双皮肤切换联动，请人工验收视觉细节', boundSessionId: 'agy-s3' },
+      { id: 'a3', no: 10, status: 'done', title: '支持归档任务联动归档 Agy 会话', desc: '通过 ConversationService 同步归档状态。', project: 'agy-tasks', branch: 'main', model: 'Gemini 4 Carbon', access: '逐项确认', priority: 'low' }
+    ],
+    sessions: [
+      {
+        id: 'agy-s1',
+        rawTitle: 'Changelog 最新版本更新总结',
+        fallbackTitle: '帮我把最近一周的改动整理成中文版本说明并检查遗漏',
+        state: 'done',
+        stateText: '已结束',
+        project: 'agy-tasks',
+        branch: 'feat/session-import',
+        model: 'Gemini 4 Neon',
+        access: '逐项确认',
+        kind: 'Agy 会话',
+        updated: '9 分钟前',
+        turns: 8,
+        needReplayDelay: true,
+        messages: [
+          { role: 'user', text: '帮我梳理 agy-tasks 最近一周的提交记录，整理成面向用户的中文版本说明。' },
+          { role: 'tool', text: '运行 git log · 读取 CHANGELOG.md' },
+          { role: 'agent', text: '共整理出 3 项新增功能和 4 项修复，另外发现 README 里的截图还是上个版本的界面。' },
+          { role: 'user', text: '不错！那后面把三端 README 的文案、界面截图和 docs/task-board.html 展示页也一并同步更新，确保版本号一致。' },
+          { role: 'agent', text: '好的，清单已整理完：CHANGELOG 中文说明 + README 文案与新截图 + 综合展示页同步。' }
+        ],
+        ruleDraft: {
+          title: 'Changelog 最新版本更新总结',
+          desc: '梳理 agy-tasks 最近一周提交记录并整理中文版本说明；后续同步更新三端 README 文案、界面截图和 docs/task-board.html 展示页，保持版本号一致。',
+          accept: ['更新中文版本说明', '同步三端 README 文案与截图', '同步 docs/task-board.html']
+        },
+        aiDraft: {
+          attach: {
+            title: '同步更新版本说明、README 截图与综合展示页',
+            desc: '基于已梳理的近期改动清单，补齐中文 CHANGELOG，并同步更新 README 文案、最新界面预览截图与 docs/task-board.html，保证版本口径一致。',
+            accept: [
+              'CHANGELOG 包含完整准确的中文新增与修复条目',
+              'README 文案与界面预览截图已同步至最新交互',
+              'docs/task-board.html 展示内容与当前版本号完全一致'
+            ]
+          },
+          derive: {
+            title: '同步更新三端版本说明、README 截图与综合展示页',
+            desc: '依据对话梳理的发布清单：更新 CHANGELOG 中文版本说明，重新采集并替换 README 界面预览截图，同步更新 docs/task-board.html 展示页并核对 package.json、plugin.json 与关于页版本号一致。',
+            accept: [
+              'CHANGELOG 新增本版本完整中文说明，无遗漏项',
+              'README 文本说明与最新界面预览截图已更新',
+              'docs/task-board.html 与各端清单版本号核对完全一致'
+            ]
+          }
+        }
+      },
+      {
+        id: 'agy-s2',
+        rawTitle: '登录页与角色管理样式对齐',
+        fallbackTitle: '检查登录页与成员弹窗是否符合双皮肤规范',
+        state: 'waiting',
+        stateText: '等你确认',
+        project: 'mbm-portal-web',
+        branch: 'feat/skin-sync',
+        unaddedDir: 'E:/Project/mbm-ops-agent',
+        model: 'Gemini 4 Neon',
+        access: '自动改文件',
+        kind: 'Agy 会话',
+        updated: '27 分钟前',
+        turns: 11,
+        needReplayDelay: true,
+        messages: [
+          { role: 'user', text: '对照运维智能体基线，核查一下登录页和角色管理成员弹窗的表格序号列、分页和双皮肤配色。' },
+          { role: 'tool', text: '读取 RoleMembersModal.vue · theme.css' },
+          { role: 'agent', text: '发现两处差异：1) 成员弹窗表格缺少首列 72px 序号列；2) 禁用态按钮用了 cursor: not-allowed。需要我现在一并修复吗？' }
+        ],
+        ruleDraft: {
+          title: '登录页与角色管理样式对齐',
+          desc: '对照运维智能体基线核查登录页和角色管理成员弹窗。待修复：补充首列 72px 序号列，将禁用按钮光标改为 default。',
+          accept: ['成员弹窗表格补充首列 72px 序号列', '禁用按钮光标改为 default']
+        },
+        aiDraft: {
+          attach: {
+            title: '对齐角色管理成员弹窗表格序号列与禁用光标规范',
+            desc: '按运维智能体基线修复角色管理成员弹窗的表格结构与按钮禁用态样式，并核对双皮肤一致性。',
+            accept: [
+              '成员弹窗表格首列增加 72px 居中「序号」列且左留 20px',
+              '所有禁用按钮统一使用 cursor: default，移除 cursor: not-allowed',
+              '工业蓝与赛意红双皮肤下弹窗与分页显示正常'
+            ]
+          },
+          derive: {
+            title: '对齐角色管理成员弹窗表格序号列与禁用光标规范',
+            desc: '修改 RoleMembersModal.vue 与 theme.css：参照运维智能体基线，在角色成员弹窗表格首列补充 72px 序号列（左留 20px、居中不换行），将禁用态光标统一改为 cursor: default，并验证双皮肤及默认 10 条分页。',
+            accept: [
+              '成员弹窗主表首列包含 72px「序号」列且排版对齐',
+              '全页无 cursor: not-allowed 残留',
+              '工业蓝与赛意红切换后保留筛选与草稿状态'
+            ]
+          }
+        }
+      },
+      {
+        id: 'agy-s3',
+        rawTitle: 'AGY-012 验收双皮肤切换保留表单草稿',
+        fallbackTitle: '工业蓝和赛意红切换时保留当前弹窗输入草稿',
+        state: 'waiting',
+        stateText: '等你确认',
+        project: 'mbm-portal-web',
+        branch: 'feat/skin-sync',
+        model: 'Gemini 4 Neon',
+        access: '自动改文件',
+        kind: 'Agy 会话',
+        updated: '1 小时前',
+        turns: 10,
+        linkedTaskCode: 'AGY-012',
+        needReplayDelay: true,
+        messages: [
+          { role: 'user', text: '确保工业蓝和赛意红切换时不重置表单草稿、筛选条件和展开态。' },
+          { role: 'agent', text: '已改用 CSS 变量热切换，不销毁组件实例，请验收视觉细节。' }
+        ],
+        ruleDraft: {
+          title: '工业蓝和赛意红切换时保留当前弹窗输入草稿',
+          desc: '改用 CSS 变量热切换双皮肤，保留弹窗草稿、筛选条件与展开态。',
+          accept: ['双皮肤切换后草稿与筛选不丢失']
+        },
+        aiDraft: {
+          attach: {
+            title: '验收双皮肤切换保留表单草稿',
+            desc: '通过 CSS 变量热切换实现双皮肤切换时不销毁表单状态，保留已输入草稿与筛选条件。',
+            accept: ['双皮肤切换后输入草稿完整保留', '表格筛选和展开行状态不重置']
+          },
+          derive: {
+            title: '补充双皮肤切换 E2E 回归测试',
+            desc: '基于 AGY-012 的 CSS 变量热切换实现，补充自动化 E2E 用例验证工业蓝/赛意红互切时的草稿与筛选持久化。',
+            accept: ['覆盖双皮肤互切后表单草稿保持不变的断言', '覆盖列表筛选与分页状态保持断言']
+          }
+        }
+      }
+    ]
+  }
+}
+
+/** 原型全局运行状态 */
+const state = {
+  app: document.body.dataset.defaultApp || 'orca',
+  dark: false,
+  modalStack: [],
+  hideLinked: true,
+  search: '',
+  projectFilter: 'all',
+  selectedSessionId: null,
+  mode: 'attach',
+  autoExtract: false,
+  formSourceSessionId: null,
+  extractPhase: 'rule',
+  aiApplied: false,
+  pendingAi: null,
+  userEdited: { title: false, desc: false, accept: false },
+  acceptItems: [],
+  lastTrigger: null,
+  toastTimer: null,
+  replayTimer: null,
+  extractTimer: null,
+  chatEntries: []
+}
+
+/** 便捷元素查询 */
+const $ = (id) => document.getElementById(id)
+
+/** 规范化显示标题，过滤掉与项目名完全相同的默认标题 */
+function displaySessionTitle(s) {
+  if (!s.rawTitle || s.rawTitle.trim().toLowerCase() === s.project.trim().toLowerCase()) {
+    return s.fallbackTitle
+  }
+  return s.rawTitle
+}
+
+/** 弹出轻提示反馈 */
+function showToast(text) {
+  const el = $('toast')
+  el.innerHTML = ic('check') + `<span>${text}</span>`
+  el.hidden = false
+  clearTimeout(state.toastTimer)
+  state.toastTimer = setTimeout(() => { el.hidden = true }, 2400)
+}
+
+/** 打开弹窗并压入 ESC 层级栈（打开时不自动聚焦任何控件） */
+function pushModal(layerId, triggerEl) {
+  const layer = $(layerId)
+  if (!layer) return
+  if (triggerEl) state.lastTrigger = triggerEl
+  if (!state.modalStack.includes(layerId)) state.modalStack.push(layerId)
+  layer.hidden = false
+  if (document.activeElement && document.activeElement !== document.body) {
+    document.activeElement.blur()
+  }
+  console.info('打开弹窗：', layerId)
+}
+
+/** 关闭最上层或指定弹窗，并清理/归还触发按钮焦点 */
+function closeModal(layerId) {
+  const id = layerId || state.modalStack[state.modalStack.length - 1]
+  if (!id) return
+  const layer = $(id)
+  if (layer) layer.hidden = true
+  state.modalStack = state.modalStack.filter((x) => x !== id)
+  clearTimeout(state.replayTimer)
+  clearTimeout(state.extractTimer)
+  if (!state.modalStack.length && state.lastTrigger) {
+    state.lastTrigger.blur?.()
+    state.lastTrigger = null
+  }
+  console.info('关闭弹窗：', id)
+}
+
+/** 渲染顶栏、汇总信息与四列任务看板 */
+function renderBoard() {
+  const app = APPS[state.app]
+  document.querySelectorAll('.app-tab').forEach((btn) => {
+    const active = btn.dataset.app === state.app
+    btn.classList.toggle('active', active)
+    btn.setAttribute('aria-selected', String(active))
+  })
+  $('appBadge').textContent = app.short
+  $('refreshEnvBtn').style.display = app.hasRemote ? 'inline-flex' : 'none'
+  $('sourceSummary').textContent = app.sourceLabel
+
+  const running = app.tasks.filter((t) => t.status === 'running').length
+  const pending = app.tasks.filter((t) => t.status === 'pending').length
+  const envChip = app.hasRemote ? `<span class="summary-dot">·</span><span class="env-chip">${ic('server')}1 台远程在线</span>` : ''
+  $('summaryLine').innerHTML = `<span>${running} 项正在执行</span><span class="summary-dot">·</span><span>${pending} 项等你处理</span>${envChip}`
+
+  const cols = [
+    ['todo', '未开始', '#9ca3af'],
+    ['running', '进行中', '#3b6df6'],
+    ['pending', '待处理', '#e0921b'],
+    ['done', '已完成', '#35a06f']
+  ]
+  const board = $('board')
+  board.innerHTML = cols.map(([key, label, color]) => {
+    const list = app.tasks.filter((t) => t.status === key)
+    const cards = list.map((t) => {
+      const code = `${app.prefix}-${String(t.no).padStart(3, '0')}`
+      const tags = []
+      if (t.origin === 'attach') tags.push(`<span class="tag bound">${ic('link')}已绑定会话</span>`)
+      if (t.origin === 'derive') tags.push(`<span class="tag derived">${ic('copy-plus')}来自会话派生</span>`)
+      if (t.env) tags.push(`<span class="tag env">${ic('server')}${t.env}</span>`)
+      if (t.waitNote) tags.push(`<span class="tag wait">${t.waitNote}</span>`)
+      const runtimeTag = t.agent ? `${t.agent}` : `${t.model || '默认模型'}`
+      return `
+        <article class="card${t.justCreated ? ' is-new' : ''}">
+          <div class="card-top">
+            <span class="card-code">${code}</span>
+            <span>·</span>
+            <span>${t.branch || 'main'}</span>
+            <span style="flex:1"></span>
+            <span class="prio-dot prio-${t.priority || 'normal'}" title="优先级"></span>
+          </div>
+          <div class="card-title">${escapeHtml(t.title)}</div>
+          <div class="card-desc">${escapeHtml(t.desc || '')}</div>
+          ${tags.length ? `<div class="card-tags">${tags.join('')}</div>` : ''}
+          <div class="card-foot">
+            <span>${ic('folder')} ${escapeHtml(t.project)}</span>
+            <span class="grow"></span>
+            <span>${escapeHtml(runtimeTag)}</span>
+          </div>
+        </article>
+      `
+    }).join('')
+    return `
+      <section class="col">
+        <div class="col-head">
+          <span class="dot" style="background:${color}"></span>
+          <span>${label}</span>
+          <span class="col-cnt">${list.length}</span>
+        </div>
+        <div class="col-list scroll">${cards || '<div class="empty-box">暂无任务</div>'}</div>
+      </section>
+    `
+  }).join('')
+}
+
+/** 过滤当前插件可见的已有会话列表 */
+function filteredSessions() {
+  const app = APPS[state.app]
+  const q = state.search.trim().toLowerCase()
+  return app.sessions.filter((s) => {
+    const linked = isSessionLinked(s)
+    if (state.hideLinked && linked) return false
+    if (state.projectFilter !== 'all' && s.project !== state.projectFilter) return false
+    if (!q) return true
+    const hay = `${displaySessionTitle(s)} ${s.fallbackTitle} ${s.project} ${s.branch} ${s.agent || ''}`.toLowerCase()
+    return hay.includes(q)
+  })
+}
+
+/** 判断某条会话是否已经关联了当前看板里的任务 */
+function isSessionLinked(s) {
+  const app = APPS[state.app]
+  const hit = app.tasks.find((t) => t.boundSessionId === s.id)
+  if (hit) return `${app.prefix}-${String(hit.no).padStart(3, '0')}`
+  return s.linkedTaskCode || ''
+}
+
+/** 渲染步骤一弹窗：左侧会话列表与筛选栏 */
+function renderPicker() {
+  const app = APPS[state.app]
+  $('pickerTitle').innerHTML = `${ic('message-plus')} 从已有会话生成任务 · ${app.short}`
+  $('pickerSub').textContent = app.pickerSub
+
+  const pf = $('projectFilter')
+  const projNames = [...new Set(app.sessions.map((s) => s.project))]
+  pf.innerHTML = `<option value="all">全部项目（${app.sessions.length}）</option>` + projNames.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('')
+  pf.value = projNames.includes(state.projectFilter) ? state.projectFilter : 'all'
+
+  $('hideLinkedBtn').classList.toggle('on', state.hideLinked)
+  $('hideLinkedBtn').innerHTML = `${ic('eye-off')}<span>${state.hideLinked ? '仅看未关联' : '含已关联'}</span>`
+
+  const list = filteredSessions()
+  if (!list.some((s) => s.id === state.selectedSessionId)) {
+    state.selectedSessionId = list[0]?.id || null
+  }
+
+  const box = $('sessionList')
+  if (!list.length) {
+    box.innerHTML = '<div class="empty-box">没有匹配的会话，试试取消「仅看未关联」或更换关键词</div>'
+  } else {
+    box.innerHTML = list.map((s) => {
+      const linkedCode = isSessionLinked(s)
+      const active = s.id === state.selectedSessionId
+      const title = displaySessionTitle(s)
+      const titleCleaned = s.rawTitle.trim().toLowerCase() === s.project.trim().toLowerCase()
+      return `
+        <button type="button" class="s-item${active ? ' active' : ''}${linkedCode ? ' linked' : ''}" data-sid="${s.id}">
+          <div class="s-row1">
+            <span class="s-title">${escapeHtml(title)}</span>
+            <span class="s-time">${s.updated}</span>
+          </div>
+          <div class="s-preview">${escapeHtml(s.messages[s.messages.length - 1]?.text || '')}</div>
+          <div class="s-meta">
+            <span class="state-pill state-${s.state}"><span class="state-dot"></span>${s.stateText}</span>
+            <span>${escapeHtml(s.project)} · ${escapeHtml(s.branch)}</span>
+            ${s.agent ? `<span>· ${escapeHtml(s.agent)}</span>` : ''}
+            ${s.env ? `<span class="tag env" style="padding:0 5px">${escapeHtml(s.env)}</span>` : ''}
+            ${linkedCode ? `<span class="tag bound" style="padding:0 5px">已关联 ${linkedCode}</span>` : ''}
+            ${s.unaddedDir ? `<span class="tag wait" style="padding:0 5px">目录未加入看板</span>` : ''}
+            ${titleCleaned ? `<span class="tag muted" style="padding:0 5px">已跳过默认标题</span>` : ''}
+          </div>
+        </button>
+      `
+    }).join('')
+    box.querySelectorAll('.s-item').forEach((btn) => {
+      btn.onclick = () => selectSession(btn.dataset.sid)
+    })
+  }
+  renderPreview()
+}
+
+/** 切换左侧选中的会话（Agy 端模拟按需 session/load 微加载） */
+function selectSession(sid) {
+  state.selectedSessionId = sid
+  const app = APPS[state.app]
+  const s = app.sessions.find((x) => x.id === sid)
+  const linkedCode = s ? isSessionLinked(s) : ''
+  state.mode = linkedCode ? 'derive' : 'attach'
+  renderPickerListActiveOnly()
+
+  clearTimeout(state.replayTimer)
+  if (s && s.needReplayDelay) {
+    $('previewPane').innerHTML = `<div class="loading-pane">${ic('loader', 'spin')}<span>正在按需读取 Agy 会话正文（session/load 重放）…</span></div>`
+    $('pickerNextBtn').disabled = true
+    state.replayTimer = setTimeout(() => renderPreview(), 380)
+  } else {
+    renderPreview()
+  }
+}
+
+/** 仅刷新列表选中态，避免点击时丢失滚动位置 */
+function renderPickerListActiveOnly() {
+  $('sessionList').querySelectorAll('.s-item').forEach((el) => {
+    el.classList.toggle('active', el.dataset.sid === state.selectedSessionId)
+  })
+}
+
+/** 渲染右侧会话预览与生成方式选择 */
+function renderPreview() {
+  const app = APPS[state.app]
+  const s = app.sessions.find((x) => x.id === state.selectedSessionId)
+  const pane = $('previewPane')
+  const nextBtn = $('pickerNextBtn')
+  if (!s) {
+    pane.innerHTML = '<div class="loading-pane">请在左侧选择一条已有会话</div>'
+    nextBtn.disabled = true
+    $('pickerFootNote').textContent = ''
+    return
+  }
+
+  const linkedCode = isSessionLinked(s)
+  if (linkedCode && state.mode === 'attach') state.mode = 'derive'
+  nextBtn.disabled = false
+  nextBtn.innerHTML = `<span>下一步：生成任务草稿</span>${ic('arrow-right')}`
+  $('pickerFootNote').textContent = state.mode === 'attach'
+    ? '只读导入：不向原会话发送新消息，不打断运行中的任务'
+    : '派生模式：原会话保持不动，基于对话结论创建独立任务'
+
+  const notices = []
+  if (s.truncated100) {
+    notices.push(`<div class="notice-strip warn">${ic('alert')}<span>该会话较长，Orca CLI 已读取最近 100 条记录用于提炼，进入表单后请核对完整需求范围。</span></div>`)
+  }
+  if (s.unaddedDir) {
+    notices.push(`<div class="notice-strip info">${ic('info')}<span>原会话目录（${escapeHtml(s.unaddedDir)}）尚未加入 Agy 看板项目，创建时可自动添加并关联。</span></div>`)
+  }
+  if (linkedCode) {
+    notices.push(`<div class="notice-strip info">${ic('info')}<span>该会话已关联任务 ${linkedCode}，不可重复绑定追踪；仍可选择「派生为独立新任务」拆分新事项。</span></div>`)
+  }
+
+  const msgs = s.messages.map((m) => {
+    if (m.role === 'tool') return `<div class="bubble-tool">${escapeHtml(m.text)}（提炼时自动过滤工具噪音）</div>`
+    const who = m.role === 'user' ? '你' : (s.agent || app.short)
+    return `
+      <div class="bubble-wrap">
+        <div class="bubble-role"><span>${escapeHtml(who)}</span></div>
+        <div class="bubble ${m.role}">${escapeHtml(m.text)}</div>
+      </div>
+    `
+  }).join('')
+
+  pane.innerHTML = `
+    <div class="preview-head">
+      <div class="preview-title-row">
+        <span class="preview-title">${escapeHtml(displaySessionTitle(s))}</span>
+        <span class="state-pill state-${s.state}"><span class="state-dot"></span>${s.stateText}</span>
+      </div>
+      <div class="preview-meta">
+        <span>${ic('folder')} ${escapeHtml(s.project)}</span>
+        <span>·</span>
+        <span>${ic('git-branch')} ${escapeHtml(s.branch)}</span>
+        <span>·</span>
+        <span>${ic('bot')} ${escapeHtml(s.agent ? `${s.agent} / ${s.model}` : s.model)}</span>
+        <span>·</span>
+        <span>${s.turns} 轮对话</span>
+        ${s.env ? `<span class="tag env">${ic('server')}${escapeHtml(s.env)}</span>` : ''}
+      </div>
+    </div>
+    ${notices.join('')}
+    <div class="msg-feed scroll">${msgs}</div>
+    <div class="mode-box">
+      <div class="mode-label">
+        <span>选择生成方式</span>
+        <span style="font-weight:400;color:var(--ink-3)">下一步表单中仍可随时切换</span>
+      </div>
+      <div class="mode-grid">
+        <button type="button" class="mode-card${state.mode === 'attach' ? ' active' : ''}" data-pick-mode="attach" ${linkedCode ? 'disabled' : ''}>
+          <div class="mode-card-h">${ic('link')}<span>绑定并追踪该会话</span></div>
+          <p>${linkedCode ? `已关联到 ${linkedCode}，无法重复绑定` : '直接收编进看板，同步原会话状态与改动，不发新消息、不打断执行。'}</p>
+        </button>
+        <button type="button" class="mode-card${state.mode === 'derive' ? ' active' : ''}" data-pick-mode="derive">
+          <div class="mode-card-h">${ic('copy-plus')}<span>派生为独立新任务</span></div>
+          <p>保留原会话不动，将讨论拍板的结论浓缩为自包含的新任务，可独立执行。</p>
+        </button>
+      </div>
+    </div>
+  `
+  pane.querySelectorAll('[data-pick-mode]').forEach((btn) => {
+    btn.onclick = () => {
+      if (btn.disabled) return
+      state.mode = btn.dataset.pickMode
+      renderPreview()
+    }
+  })
+}
+
+/** 打开步骤二「新建任务」弹窗，并立即用本地规则秒填 */
+function openTaskFormFromSession(sessionId, triggerEl) {
+  const app = APPS[state.app]
+  const s = app.sessions.find((x) => x.id === sessionId)
+  state.formSourceSessionId = s ? s.id : null
+  state.extractPhase = 'rule'
+  state.aiApplied = false
+  state.pendingAi = null
+  state.userEdited = { title: false, desc: false, accept: false }
+
+  if (s) {
+    $('formTitle').innerHTML = `${ic('sparkles')} 确认并生成任务`
+    $('formSub').textContent = `已根据 ${app.short} 会话内容完成规则预填，你可直接微调或点击「AI 提炼」获取更精准摘要`
+    $('sourceBar').hidden = false
+    $('extractBar').hidden = false
+    $('conflictBar').hidden = true
+    $('fTitle').value = s.ruleDraft.title
+    $('fDesc').value = s.ruleDraft.desc
+    state.acceptItems = s.ruleDraft.accept.map((text) => ({ text }))
+  } else {
+    $('formTitle').innerHTML = `${ic('plus')} 新建任务`
+    $('formSub').textContent = `在 ${app.short} 中手动创建一项任务`
+    $('sourceBar').hidden = true
+    $('extractBar').hidden = true
+    $('conflictBar').hidden = true
+    $('fTitle').value = ''
+    $('fDesc').value = ''
+    state.acceptItems = []
+  }
+
+  renderFormMeta(s)
+  renderFormChrome()
+  renderAcceptList()
+  pushModal('formLayer', triggerEl)
+
+  if (s && state.autoExtract) {
+    runAiExtract()
+  }
+}
+
+/** 渲染表单中的项目、工作区及各端专属配置字段 */
+function renderFormMeta(session) {
+  const app = APPS[state.app]
+  const fProj = $('fProject')
+  const fWs = $('fWorkspace')
+  fProj.innerHTML = app.projects.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}${p.env ? ` · ${p.env}` : ''}</option>`).join('')
+  if (session) fProj.value = session.project
+
+  const updateBranches = () => {
+    const p = app.projects.find((x) => x.name === fProj.value) || app.projects[0]
+    fWs.innerHTML = p.branches.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('')
+    if (session && p.branches.includes(session.branch)) fWs.value = session.branch
+  }
+  updateBranches()
+  fProj.onchange = updateBranches
+
+  const meta = $('metaRow')
+  if (state.app === 'orca') {
+    const curAgent = session?.agent || app.agents[0]
+    const models = app.models[curAgent] || ['默认模型']
+    meta.innerHTML = `
+      <label class="fld"><span class="fld-label"><span>Agent</span></span><select class="sel" id="fAgent">${app.agents.map((a) => `<option value="${a}"${a === curAgent ? ' selected' : ''}>${a}</option>`).join('')}</select></label>
+      <label class="fld"><span class="fld-label"><span>模型</span></span><select class="sel" id="fModel">${models.map((m) => `<option value="${m}"${m === session?.model ? ' selected' : ''}>${m}</option>`).join('')}</select></label>
+      <label class="fld"><span class="fld-label"><span>优先级</span></span><select class="sel" id="fPriority"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option><option value="low">低</option></select></label>
+    `
+    $('fAgent').onchange = () => {
+      const list = app.models[$('fAgent').value] || ['默认模型']
+      $('fModel').innerHTML = list.map((m) => `<option value="${m}">${m}</option>`).join('')
+    }
+  } else {
+    const curModel = session?.model || app.models[0]
+    const curAccess = session?.access || app.accessList[0]
+    meta.innerHTML = `
+      <label class="fld"><span class="fld-label"><span>模型</span></span><select class="sel" id="fModel">${app.models.map((m) => `<option value="${m}"${m === curModel ? ' selected' : ''}>${m}</option>`).join('')}</select></label>
+      <label class="fld"><span class="fld-label"><span>权限</span></span><select class="sel" id="fAccess">${app.accessList.map((a) => `<option value="${a}"${a === curAccess ? ' selected' : ''}>${a}</option>`).join('')}</select></label>
+      <label class="fld"><span class="fld-label"><span>优先级</span></span><select class="sel" id="fPriority"><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option><option value="low">低</option></select></label>
+    `
+  }
+}
+
+/** 渲染表单来源横幅、模式联动、提炼条和底部按钮 */
+function renderFormChrome() {
+  const app = APPS[state.app]
+  const s = app.sessions.find((x) => x.id === state.formSourceSessionId)
+  const linkedCode = s ? isSessionLinked(s) : ''
+
+  if (s) {
+    $('sourceTag').innerHTML = `${ic('message')} ${s.kind}`
+    $('sourceName').textContent = `${displaySessionTitle(s)}（${s.project} · ${s.branch}）`
+    $('segAttach').classList.toggle('active', state.mode === 'attach')
+    $('segDerive').classList.toggle('active', state.mode === 'derive')
+    $('segAttach').disabled = !!linkedCode
+    $('modeHintInline').textContent = state.mode === 'attach'
+      ? '直接关联原会话并同步状态'
+      : '生成自包含独立任务，不占原会话'
+
+    $('autoExtractChk').checked = state.autoExtract
+    const loading = state.extractPhase === 'loading'
+    $('aiExtractBtn').disabled = loading
+    $('aiExtractBtn').innerHTML = loading
+      ? `${ic('loader', 'spin')}<span>正在提炼…</span>`
+      : `${ic('sparkles')}<span>${state.aiApplied ? '重新 AI 提炼' : 'AI 提炼标题/描述/验收'}</span>`
+    $('restoreRuleBtn').hidden = !state.aiApplied || loading
+
+    if (loading) {
+      $('extractInfo').innerHTML = `<strong>正在后台只读分析对话…</strong><small>已过滤工具噪音，不会向原会话发消息，用完自动清理临时上下文</small>`
+    } else if (state.aiApplied) {
+      $('extractInfo').innerHTML = `<strong>已应用 AI 结构化提炼（${state.mode === 'attach' ? '收编追踪口径' : '独立派生口径'}）</strong><small>已自动剔除中途推翻的旧方案，并生成可验证的验收标准</small>`
+    } else {
+      $('extractInfo').innerHTML = `<strong>当前为本地规则秒填初稿</strong><small>已可直接修改并建单；若对话较长或中途改过需求，可点右侧「AI 提炼」一键凝练</small>`
+    }
+  }
+
+  updateFieldBadge('titleBadge', state.userEdited.title)
+  updateFieldBadge('descBadge', state.userEdited.desc)
+  updateFieldBadge('acceptBadge', state.userEdited.accept)
+
+  const footLeft = $('formFootLeft')
+  const saveOnly = $('formSaveOnlyBtn')
+  const submit = $('formSubmitBtn')
+  if (s && state.mode === 'attach') {
+    footLeft.innerHTML = `<span class="foot-note">${ic('link')} 创建后直接绑定原会话，不发新消息</span>`
+    saveOnly.hidden = true
+    submit.innerHTML = `${ic('link')}<span>创建并绑定会话</span>`
+  } else {
+    footLeft.innerHTML = `<label class="worktree-check"><input type="checkbox" id="fWorktree"><span>在独立工作树中执行</span></label>`
+    saveOnly.hidden = false
+    submit.innerHTML = `${ic('play')}<span>创建并执行</span>`
+  }
+}
+
+/** 更新单个字段的来源小徽章 */
+function updateFieldBadge(elId, edited) {
+  const el = $(elId)
+  if (!state.formSourceSessionId) {
+    el.hidden = true
+    return
+  }
+  el.hidden = false
+  if (edited) {
+    el.className = 'fld-badge edited'
+    el.textContent = '已手动修改'
+  } else if (state.aiApplied) {
+    el.className = 'fld-badge ai'
+    el.textContent = 'AI 提炼'
+  } else {
+    el.className = 'fld-badge'
+    el.textContent = '本地规则'
+  }
+}
+
+/** 渲染可增删编辑的验收标准列表 */
+function renderAcceptList() {
+  const ul = $('acceptList')
+  ul.innerHTML = state.acceptItems.map((item, idx) => `
+    <li class="accept-row">
+      <span style="color:var(--done);display:inline-flex">${ic('circle-check')}</span>
+      <input type="text" value="${escapeHtml(item.text)}" data-aidx="${idx}" aria-label="验收标准 ${idx + 1}">
+      <button type="button" class="rm" data-arm="${idx}" aria-label="删除">${ic('x')}</button>
+    </li>
+  `).join('')
+  ul.querySelectorAll('input').forEach((inp) => {
+    inp.oninput = () => {
+      state.acceptItems[Number(inp.dataset.aidx)].text = inp.value
+      state.userEdited.accept = true
+      updateFieldBadge('acceptBadge', true)
+    }
+  })
+  ul.querySelectorAll('.rm').forEach((btn) => {
+    btn.onclick = () => {
+      state.acceptItems.splice(Number(btn.dataset.arm), 1)
+      state.userEdited.accept = true
+      renderAcceptList()
+      updateFieldBadge('acceptBadge', true)
+    }
+  })
+}
+
+/** 模拟后台 AI 只读提炼，并演示“不覆盖用户已手改字段”的保护机制 */
+function runAiExtract() {
+  const app = APPS[state.app]
+  const s = app.sessions.find((x) => x.id === state.formSourceSessionId)
+  if (!s) return
+  state.extractPhase = 'loading'
+  $('conflictBar').hidden = true
+  renderFormChrome()
+
+  clearTimeout(state.extractTimer)
+  state.extractTimer = setTimeout(() => {
+    const ai = s.aiDraft[state.mode]
+    state.extractPhase = 'done'
+    state.aiApplied = true
+
+    const skipped = []
+    if (!state.userEdited.title) $('fTitle').value = ai.title
+    else skipped.push('任务名称')
+    if (!state.userEdited.desc) $('fDesc').value = ai.desc
+    else skipped.push('任务描述')
+    if (!state.userEdited.accept) {
+      state.acceptItems = ai.accept.map((text) => ({ text }))
+      renderAcceptList()
+    } else skipped.push('验收标准')
+
+    if (skipped.length) {
+      state.pendingAi = ai
+      $('conflictText').textContent = `AI 提炼已完成，但保留了你手动改过的：${skipped.join('、')}。`
+      $('conflictBar').hidden = false
+    } else {
+      state.pendingAi = null
+      $('conflictBar').hidden = true
+      showToast('已完成 AI 提炼，请确认后创建')
+    }
+    renderFormChrome()
+  }, 950)
+}
+
+/** 表单提交并将真实模拟卡片写入当前插件的看板列 */
+function submitTask(runNow) {
+  const title = $('fTitle').value.trim()
+  if (!title) {
+    showToast('请先填写任务名称')
+    return
+  }
+  const app = APPS[state.app]
+  const s = app.sessions.find((x) => x.id === state.formSourceSessionId)
+  const maxNo = app.tasks.reduce((m, x) => Math.max(m, x.no), 0)
+  const newNo = maxNo + 1
+
+  let status = runNow ? 'running' : 'todo'
+  let waitNote
+  let origin
+  let boundSessionId
+  if (s && state.mode === 'attach') {
+    origin = 'attach'
+    boundSessionId = s.id
+    if (s.state === 'working') status = 'running'
+    else if (s.state === 'waiting') {
+      status = 'pending'
+      waitNote = '原会话等待你的确认'
+    } else {
+      status = 'pending'
+      waitNote = '原会话本轮已结束，待验收'
+    }
+  } else if (s && state.mode === 'derive') {
+    origin = 'derive'
+  }
+
+  app.tasks.forEach((x) => { x.justCreated = false })
+  const created = {
+    id: `t-${Date.now()}`,
+    no: newNo,
+    status,
+    title,
+    desc: $('fDesc').value.trim(),
+    project: $('fProject').value,
+    branch: $('fWorkspace').value,
+    env: app.projects.find((p) => p.name === $('fProject').value)?.env,
+    agent: $('fAgent')?.value,
+    model: $('fModel')?.value,
+    access: $('fAccess')?.value,
+    priority: $('fPriority')?.value || 'normal',
+    origin,
+    boundSessionId,
+    waitNote,
+    justCreated: true
+  }
+  app.tasks.unshift(created)
+  closeModal('formLayer')
+  closeModal('pickerLayer')
+  renderBoard()
+  const code = `${app.prefix}-${String(newNo).padStart(3, '0')}`
+  showToast(origin === 'attach' ? `已创建 ${code} 并绑定原会话（不打断执行）` : `已创建任务 ${code}`)
+}
+
+/** 打开并初始化“会话内一句话提示词建单”互补演示 */
+function openChatDemo(triggerEl) {
+  const app = APPS[state.app]
+  $('chatDemoTitle').innerHTML = `${ic('message')} 会话内一句话建单演示 · ${app.short}`
+  $('chatCmdBind').innerHTML = `${ic('send')}<span>“把这个会话收到任务看板跟踪”</span>`
+  $('chatCmdDerive').innerHTML = `${ic('send')}<span>“把刚才讨论的方案拆成任务放到看板”</span>`
+  resetChatDemo()
+  pushModal('chatDemoLayer', triggerEl)
+}
+
+/** 重置会话内演示对话内容 */
+function resetChatDemo() {
+  const app = APPS[state.app]
+  const sample = app.sessions[0]
+  state.chatEntries = [
+    { role: 'user', text: sample.messages[0].text },
+    { role: 'agent', text: sample.messages[sample.messages.length - 1].text }
+  ]
+  renderChatDemo()
+}
+
+/** 渲染会话内提示词建单演示记录 */
+function renderChatDemo() {
+  const app = APPS[state.app]
+  const box = $('chatStream')
+  box.innerHTML = state.chatEntries.map((item) => {
+    if (item.kind === 'mcp') {
+      return `
+        <div class="mcp-card">
+          <div class="mcp-card-h">${ic('circle-check')}<span>MCP 工具调用成功：create_task（${item.modeText}）</span></div>
+          <div class="mcp-kv">
+            <b>任务编号</b><span>${item.code}</span>
+            <b>标题</b><span>${escapeHtml(item.title)}</span>
+            <b>描述</b><span>${escapeHtml(item.desc)}</span>
+            <b>验收标准</b><span>${item.accept.map((a, i) => `${i + 1}. ${escapeHtml(a)}`).join('；')}</span>
+            <b>会话参数</b><span>${item.sessionParam}</span>
+          </div>
+        </div>
+      `
+    }
+    return `
+      <div class="bubble-wrap">
+        <div class="bubble-role"><span>${item.role === 'user' ? '你' : app.short + ' 当前会话'}</span></div>
+        <div class="bubble ${item.role}">${escapeHtml(item.text)}</div>
+      </div>
+    `
+  }).join('')
+  box.scrollTop = box.scrollHeight
+}
+
+/** 模拟在当前会话中发送一句话建单，并同步向看板插入卡片 */
+function runChatDemoCmd(mode) {
+  const app = APPS[state.app]
+  const sample = app.sessions[0]
+  const draft = sample.aiDraft[mode]
+  const maxNo = app.tasks.reduce((m, x) => Math.max(m, x.no), 0) + 1
+  const code = `${app.prefix}-${String(maxNo).padStart(3, '0')}`
+  const paramName = state.app === 'orca' ? 'orcaSessionId' : state.app === 'codex' ? 'threadId' : 'sessionId'
+
+  state.chatEntries.push({
+    role: 'user',
+    text: mode === 'attach' ? '把这个会话收到任务看板跟踪' : '把刚才讨论的方案拆成任务放到看板'
+  })
+  state.chatEntries.push({
+    kind: 'mcp',
+    modeText: mode === 'attach' ? '绑定当前会话追踪' : '派生独立新任务',
+    code,
+    title: draft.title,
+    desc: draft.desc,
+    accept: draft.accept,
+    sessionParam: mode === 'attach' ? `${paramName}="${sample.id}"（不新起会话）` : '未传会话 ID（独立新任务，run=false）'
+  })
+  state.chatEntries.push({
+    role: 'agent',
+    text: mode === 'attach'
+      ? `已将当前会话收编为任务 ${code}（${draft.title}），看板会自动同步后续进展与文件改动。`
+      : `已根据我们刚才拍板的结论创建独立任务 ${code}（${draft.title}），已放入「未开始」列，随时可在看板启动执行。`
+  })
+
+  app.tasks.forEach((x) => { x.justCreated = false })
+  app.tasks.unshift({
+    id: `chat-${Date.now()}`,
+    no: maxNo,
+    status: mode === 'attach' ? 'running' : 'todo',
+    title: draft.title,
+    desc: draft.desc,
+    project: sample.project,
+    branch: sample.branch,
+    env: sample.env,
+    agent: sample.agent,
+    model: sample.model,
+    access: sample.access,
+    priority: 'normal',
+    origin: mode,
+    justCreated: true
+  })
+  renderChatDemo()
+  renderBoard()
+  showToast(`已通过会话内 MCP 同步创建 ${code}`)
+}
+
+/** HTML 文本安全转义 */
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+
+/** 初始化静态图标与交互事件绑定 */
+function init() {
+  document.documentElement.style.setProperty('--chev', `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>')}")`)
+  $('openChatDemoBtn').innerHTML = `${ic('message')}<span>会话内提示词演示</span>`
+  $('refreshEnvBtn').innerHTML = `${ic('refresh')}<span>刷新环境</span>`
+  $('batchBtn').innerHTML = `${ic('list-checks')}<span>批量选择</span>`
+  $('fromSessionBtn').innerHTML = `${ic('message-plus')}<span>从会话建单</span>`
+  $('promptBtn').innerHTML = `${ic('sparkles')}<span>提示词建单</span>`
+  $('archiveBtn').innerHTML = `${ic('archive')}<span>归档</span>`
+  $('manualNewBtn').innerHTML = `${ic('plus')}<span>新建任务</span>`
+  $('defaultsBtn').innerHTML = ic('sliders')
+  $('segBoard').innerHTML = `${ic('columns')}<span>看板</span>`
+  $('segList').innerHTML = `${ic('list')}<span>列表</span>`
+  $('segTime').innerHTML = `${ic('gantt')}<span>时间线</span>`
+  $('guideIcon').innerHTML = ic('sparkles')
+  $('pickerCloseBtn').innerHTML = ic('x')
+  $('formCloseBtn').innerHTML = ic('x')
+  $('chatDemoCloseBtn').innerHTML = ic('x')
+  $('searchIcon').innerHTML = ic('search')
+  $('addAcceptIcon').innerHTML = ic('plus')
+  updateThemeBtn()
+
+  // 支持 URL 参数 ?app=codex / ?app=agy 覆盖默认插件
+  const qApp = new URLSearchParams(location.search).get('app')
+  if (qApp && APPS[qApp]) state.app = qApp
+
+  document.querySelectorAll('.app-tab').forEach((btn) => {
+    btn.onclick = () => {
+      state.app = btn.dataset.app
+      state.projectFilter = 'all'
+      state.search = ''
+      state.selectedSessionId = null
+      $('sessionSearch').value = ''
+      renderBoard()
+      if (!$('pickerLayer').hidden) renderPicker()
+      if (!$('chatDemoLayer').hidden) openChatDemo()
+      console.info('切换插件预览：', state.app)
+    }
+  })
+
+  $('themeBtn').onclick = () => {
+    state.dark = !state.dark
+    document.documentElement.classList.toggle('dark', state.dark)
+    updateThemeBtn()
+  }
+
+  const openPicker = (e) => {
+    renderPicker()
+    pushModal('pickerLayer', e.currentTarget)
+  }
+  $('fromSessionBtn').onclick = openPicker
+  $('quickTryBtn').onclick = openPicker
+  $('manualNewBtn').onclick = (e) => openTaskFormFromSession(null, e.currentTarget)
+  $('promptBtn').onclick = () => showToast('已有功能：打开提示词建单弹窗（本原型聚焦「从会话建单」）')
+  $('archiveBtn').onclick = () => showToast('已有功能：打开归档抽屉')
+  $('batchBtn').onclick = () => showToast('已有功能：进入批量选择模式')
+  $('refreshEnvBtn').onclick = () => showToast('已刷新远程环境：10.18.2.153 在线')
+  $('defaultsBtn').onclick = () => showToast('已有功能：打开新建任务默认设置')
+  $('openChatDemoBtn').onclick = (e) => openChatDemo(e.currentTarget)
+
+  $('pickerCloseBtn').onclick = () => closeModal('pickerLayer')
+  $('pickerCancelBtn').onclick = () => closeModal('pickerLayer')
+  $('pickerNextBtn').onclick = () => {
+    if (state.selectedSessionId) openTaskFormFromSession(state.selectedSessionId)
+  }
+  $('sessionSearch').oninput = (e) => {
+    state.search = e.target.value
+    renderPicker()
+  }
+  $('projectFilter').onchange = (e) => {
+    state.projectFilter = e.target.value
+    renderPicker()
+  }
+  $('hideLinkedBtn').onclick = () => {
+    state.hideLinked = !state.hideLinked
+    renderPicker()
+  }
+
+  $('formCloseBtn').onclick = () => closeModal('formLayer')
+  $('formCancelBtn').onclick = () => closeModal('formLayer')
+  $('changeSessionBtn').onclick = () => {
+    closeModal('formLayer')
+    if ($('pickerLayer').hidden) {
+      renderPicker()
+      pushModal('pickerLayer')
+    }
+  }
+  $('segAttach').onclick = () => switchFormMode('attach')
+  $('segDerive').onclick = () => switchFormMode('derive')
+  $('autoExtractChk').onchange = (e) => { state.autoExtract = e.target.checked }
+  $('aiExtractBtn').onclick = () => runAiExtract()
+  $('restoreRuleBtn').onclick = () => {
+    const s = APPS[state.app].sessions.find((x) => x.id === state.formSourceSessionId)
+    if (!s) return
+    state.aiApplied = false
+    state.pendingAi = null
+    state.userEdited = { title: false, desc: false, accept: false }
+    $('fTitle').value = s.ruleDraft.title
+    $('fDesc').value = s.ruleDraft.desc
+    state.acceptItems = s.ruleDraft.accept.map((text) => ({ text }))
+    $('conflictBar').hidden = true
+    renderAcceptList()
+    renderFormChrome()
+    showToast('已还原本地规则初稿')
+  }
+  $('applyAiConflictBtn').onclick = () => {
+    if (!state.pendingAi) return
+    $('fTitle').value = state.pendingAi.title
+    $('fDesc').value = state.pendingAi.desc
+    state.acceptItems = state.pendingAi.accept.map((text) => ({ text }))
+    state.userEdited = { title: false, desc: false, accept: false }
+    state.pendingAi = null
+    $('conflictBar').hidden = true
+    renderAcceptList()
+    renderFormChrome()
+    showToast('已应用全部 AI 建议')
+  }
+  $('dismissConflictBtn').onclick = () => {
+    state.pendingAi = null
+    $('conflictBar').hidden = true
+  }
+  $('fTitle').oninput = () => {
+    state.userEdited.title = true
+    updateFieldBadge('titleBadge', true)
+  }
+  $('fDesc').oninput = () => {
+    state.userEdited.desc = true
+    updateFieldBadge('descBadge', true)
+  }
+  $('newAcceptInput').onkeydown = (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return
+    e.preventDefault()
+    const val = e.target.value.trim()
+    if (!val) return
+    state.acceptItems.push({ text: val })
+    e.target.value = ''
+    state.userEdited.accept = true
+    renderAcceptList()
+    updateFieldBadge('acceptBadge', true)
+  }
+  $('formSaveOnlyBtn').onclick = () => submitTask(false)
+  $('formSubmitBtn').onclick = () => submitTask(true)
+
+  $('chatDemoCloseBtn').onclick = () => closeModal('chatDemoLayer')
+  $('chatCmdBind').onclick = () => runChatDemoCmd('attach')
+  $('chatCmdDerive').onclick = () => runChatDemoCmd('derive')
+  $('chatCmdReset').onclick = () => resetChatDemo()
+
+  // 全局 Esc 监听：仅关闭最上层弹窗
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing) return
+    if (state.modalStack.length) {
+      e.preventDefault()
+      closeModal()
+    }
+  })
+
+  renderBoard()
+}
+
+/** 切换表单中的「绑定追踪 / 派生新任务」模式并联动更新 AI 提炼口径 */
+function switchFormMode(nextMode) {
+  if (state.mode === nextMode) return
+  state.mode = nextMode
+  const s = APPS[state.app].sessions.find((x) => x.id === state.formSourceSessionId)
+  if (s && state.aiApplied) {
+    const ai = s.aiDraft[nextMode]
+    if (!state.userEdited.title) $('fTitle').value = ai.title
+    if (!state.userEdited.desc) $('fDesc').value = ai.desc
+    if (!state.userEdited.accept) {
+      state.acceptItems = ai.accept.map((text) => ({ text }))
+      renderAcceptList()
+    }
+  }
+  renderFormChrome()
+}
+
+/** 更新主题切换按钮图标和文案 */
+function updateThemeBtn() {
+  $('themeBtn').innerHTML = state.dark ? `${ic('sun')}<span>浅色</span>` : `${ic('moon')}<span>深色</span>`
+}
+
+init()
+</script>
+</body>
+</html>
