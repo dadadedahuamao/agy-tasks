@@ -1,6 +1,6 @@
 export const DAY = 864e5
 export const pad = (n: number) => String(n).padStart(2, '0')
-export const code = (t: { no: number }) => 'T-' + String(t.no).padStart(3, '0')
+export const code = (t: { no: number }) => 'AGY-' + String(t.no).padStart(3, '0')
 export const dayKey = (ms: number) => {
   const d = new Date(ms)
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`

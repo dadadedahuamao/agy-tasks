@@ -119,12 +119,12 @@ const seeds: Seed[] = [
     desc: '修复翻页后仍显示第一页数据的问题。', accept: ac('翻页后数据与页码一致', '补充翻页回归用例'),
     createdAt: at(14, 15, 20), updatedAt: at(16, 16, 17, 2), start: day(14), due: day(16),
     run: {
-      worktree: 'D:\\work\\.agy-tasks\\T-029', branch: 'agy/t-029', path: 'D:\\work\\.agy-tasks\\T-029',
+      worktree: 'D:\\work\\.agy-tasks\\AGY-029', branch: 'agy/agy-029', path: 'D:\\work\\.agy-tasks\\AGY-029',
       startedAt: at(16, 16, 12, 39), now: '修改 src/order/page.ts', calls: calls(0, 0, 0, 0, 0, 0, 0, 3, 5, 2, 6, 4),
       feed: [
         { at: at(16, 16, 17, 2), kind: 'edit', text: '修改 1 个文件', detail: 'src/order/page.ts' },
         { at: at(16, 16, 13, 30), kind: 'read', text: '读取 5 个文件', detail: 'src/order' },
-        { at: at(16, 16, 12, 39), kind: 'start', text: '开始执行', detail: 'agy/t-029' }
+        { at: at(16, 16, 12, 39), kind: 'start', text: '开始执行', detail: 'agy/agy-029' }
       ],
       files: [{ path: 'src/order/page.ts', add: 9, del: 6 }],
       messages: [
@@ -180,13 +180,13 @@ const seeds: Seed[] = [
     desc: '小屏手机上登录按钮被键盘遮住，调整布局。', images: ['mobile.png'], accept: [{ text: '键盘弹出时登录按钮可见', done: true }, { text: '横屏不出现滚动条', done: false }],
     createdAt: at(15, 10, 0), updatedAt: at(16, 15, 36), start: day(15), due: day(16),
     run: {
-      worktree: 'D:\\work\\.agy-tasks\\T-032', branch: 'agy/t-032', path: 'D:\\work\\.agy-tasks\\T-032',
+      worktree: 'D:\\work\\.agy-tasks\\AGY-032', branch: 'agy/agy-032', path: 'D:\\work\\.agy-tasks\\AGY-032',
       startedAt: at(16, 15, 12), endedAt: at(16, 15, 36), now: '', calls: calls(), ask: '登录页改成随键盘高度收缩，375 和 360 宽度下按钮都能看到。还没有在真机上试过横屏。',
       feed: [
         { at: at(16, 15, 36), kind: 'done', text: '提交结果', detail: '等你验收' },
         { at: at(16, 15, 30), kind: 'run', text: '运行测试', detail: 'npm test login' },
         { at: at(16, 15, 21), kind: 'edit', text: '修改 2 个文件', detail: 'login.tsx、login.css' },
-        { at: at(16, 15, 12), kind: 'start', text: '开始执行', detail: 'agy/t-032' }
+        { at: at(16, 15, 12), kind: 'start', text: '开始执行', detail: 'agy/agy-032' }
       ],
       files: [{ path: 'src/pages/login.tsx', add: 18, del: 7 }, { path: 'src/pages/login.css', add: 26, del: 19 }],
       messages: [

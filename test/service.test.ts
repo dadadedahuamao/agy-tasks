@@ -295,7 +295,7 @@ test('启动失败时留在未开始，并收回刚建的工作树', async () =>
   const r = await s.save(input({ run: true, worktree: true }))
   assert.match(r.error!, /启动失败[\s\S]*boom/)
   assert.deepEqual([r.task.status, r.task.run], ['todo', undefined])
-  assert.ok(!existsSync(path.join(dir, 'worktrees', path.basename(world.root), 't-001')))
+  assert.ok(!existsSync(path.join(dir, 'worktrees', path.basename(world.root), 'agy-001')))
   assert.equal(s.running, 0)
 })
 
@@ -303,7 +303,7 @@ test('在新工作树里执行，有改动时不删除', async () => {
   const { s, go, world } = await setup()
   const t = await go('x', { worktree: true })
   const dir = t.run!.worktree!
-  assert.equal(t.run!.branch, 'agy/t-001')
+  assert.equal(t.run!.branch, 'agy/agy-001')
   assert.ok(existsSync(path.join(dir, 'src/a.ts')))
   await until(() => t.status === 'pending')
   writeFileSync(path.join(dir, 'new.ts'), '1\n')
@@ -313,7 +313,7 @@ test('在新工作树里执行，有改动时不删除', async () => {
   await s.tidy(t.id)
   assert.ok(!existsSync(dir))
   assert.equal(t.run!.worktree, undefined)
-  assert.match(git(world.root, 'branch'), /agy\/t-001/)
+  assert.match(git(world.root, 'branch'), /agy\/agy-001/)
   await s.refresh()
   assert.equal(s.workspaces.length, 1)
 })

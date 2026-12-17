@@ -59,7 +59,7 @@ test('插件入口、后台和执行', { skip: !existsSync(path.join(plugin, 'di
 
   const made = await a.tool('create_task', { title: '修复分页', description: '需要授权', project: env.FAKE_ROOT, acceptance: ['不重复'], run: true })
   assert.ok(!made.isError, JSON.stringify(made))
-  assert.equal(made.structuredContent.code, 'T-001')
+  assert.equal(made.structuredContent.code, 'AGY-001')
   const of = async () => (await read(b, 'snapshot')).value.tasks[0]
   let t: any
   await until(async () => (t = await of()).run?.request, 15e3)
