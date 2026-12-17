@@ -191,8 +191,8 @@ const Quick = ({ t, x, big }: { t: TaskView; x: Actions; big?: boolean }) => {
 const Rank = ({ t }: { t: TaskView }) => (t.priority === 'urgent' || t.priority === 'high' ? <Prio p={t.priority} /> : null)
 
 /* ---------- 看板 ---------- */
-/** 渲染单个任务卡片，核心按钮前置到卡片底部，批量模式下支持点击勾选并禁用拖拽与底栏操作 */
-function Card({ t, q, one, x, batch }: { t: TaskView; q: string; one: boolean; x: Actions; batch?: BatchSelect }) {
+/** 渲染单个任务卡片，顶部始终显示项目名且不显示任务编号，核心按钮前置到卡片底部，批量模式下支持点击勾选并禁用拖拽与底栏操作 */
+function Card({ t, q, x, batch }: { t: TaskView; q: string; x: Actions; batch?: BatchSelect }) {
   const r = t.run
   const what = t.reason === 'permission' && r?.request?.what
   const pickMode = !!batch?.on
@@ -227,18 +227,12 @@ function Card({ t, q, one, x, batch }: { t: TaskView; q: string; one: boolean; x
     >
       {t.status === 'running' && r && <Wave v={spark(r.calls, env.now())} />}
       <div class="card-t">
-        {one ? (
-          <span class="num">
-            <Hit text={code(t)} q={q} />
+        <span class="proj trunc">
+          <Icon n="folder" />
+          <span class="trunc">
+            <Hit text={projectName(t)} q={q} />
           </span>
-        ) : (
-          <span class="proj trunc">
-            <Icon n="folder" />
-            <span class="trunc">
-              <Hit text={projectName(t)} q={q} />
-            </span>
-          </span>
-        )}
+        </span>
         <Place t={t} />
         <span class="grow" />
         {pickMode ? (
@@ -349,7 +343,7 @@ export function Board({ list, f, x, dragging, batch }: { list: TaskView[]; f: Fi
             </header>
             <div class="col-b">
               {items.map((t) => (
-                <Card key={t.id} t={t} q={f.q.trim()} one={f.project.length === 1} x={x} batch={batch} />
+                <Card key={t.id} t={t} q={f.q.trim()} x={x} batch={batch} />
               ))}
               {!items.length && <div class="empty">{x.filtered ? '没有符合条件的任务' : EMPTY_TEXT[s]}</div>}
             </div>
