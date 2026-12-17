@@ -1,4 +1,5 @@
 // 原型：插件界面加演示数据，逐屏展示并可以直接操作。不进入插件产物
+declare const APP_VERSION: string
 import { render } from 'preact'
 import type { DeleteResult, DeleteSkipped, FeedItem, Run, Task, TaskView } from '../shared/types.ts'
 import { code } from '../shared/util.ts'
@@ -7,7 +8,7 @@ import { type Api, env } from '../ui/env.ts'
 import { agy, folders, images, NOW, projects as known, recents, tasks as seeds, workspaces } from './data.ts'
 import { Bar, Browser, Client, Terminal } from './shell.tsx'
 
-const params = new URLSearchParams(location.search)
+const params = new URLSearchParams((window as unknown as { SCENE?: string }).SCENE ?? location.search)
 const scene = params.get('s') ?? '00'
 const dark = params.get('theme') === 'dark'
 const opened = Date.now()
@@ -19,12 +20,12 @@ document.documentElement.classList.toggle('freeze', env.frozen)
 const SCENES: [string, string][] = [
   ['00', '看板'], ['01', '列表'], ['02', '时间线'], ['03', '新建任务'], ['04', '选择项目'], ['05', '搜索项目'], ['06', '选择执行位置'], ['07', '选择模型'],
   ['08', '选择权限'], ['09', '完全访问提醒'], ['10', '快速新建'], ['11', '执行确认'], ['12', '同目录有任务在执行'], ['13', '默认模型不可用'],
-  ['14', '执行中'], ['15', '执行中的会话'], ['16', '授权请求'], ['17', '在会话里授权'], ['18', 'agy 提问'], ['19', '等你确认'], ['20', '交付待验收'],
-  ['21', '退回修改'], ['22', '执行失败'], ['23', '已完成'], ['24', '未开始详情'], ['25', '任务说明'], ['26', '文件变更'], ['27', '任务菜单'],
-  ['28', '筛选'], ['29', '搜索任务'], ['30', '编辑任务'], ['31', '设置排期'], ['32', '归档'], ['33', '归档设置'], ['34', '恢复任务'], ['35', '停止执行'],
+  ['18', '卡片待处理提问'], ['21', '退回修改'], ['22', '执行失败'], ['27', '任务菜单'],
+  ['28', '筛选'], ['29', '搜索任务'], ['30', '编辑任务'], ['31', '设置排期'], ['32', '归档与同步会话'], ['33', '归档设置'], ['34', '恢复任务'], ['35', '停止执行'],
   ['36', '删除任务'], ['37', '删除工作树'], ['38', '操作提示'], ['39', '还没有任务'], ['40', '第一次新建任务'], ['41', '后台未连接'], ['42', 'agy 未登录'],
-  ['43', '看图片'], ['44', '关于'], ['45', '逐个处理'], ['46', '全部处理完'], ['47', '在终端里继续'], ['48', '修改优先级'], ['49', '没有任务等你处理'],
-  ['51', '添加项目'], ['52', '浏览文件夹'], ['53', '只看一个项目'], ['54', '移除项目'], ['55', '在会话旁边打开'], ['56', '从命令行打开'], ['57', '命令行打开的网页'], ['58', '在表单里选文件夹'], ['59', '看板选项'], ['60', '问题与建议']
+  ['44', '关于与自动更新'], ['45', '逐个处理'], ['46', '全部处理完'], ['47', '在终端里继续'], ['48', '修改优先级'], ['49', '没有任务等你处理'],
+  ['51', '添加项目'], ['52', '浏览文件夹'], ['53', '只看一个项目'], ['54', '移除项目'], ['55', '在会话旁边打开'], ['56', '从命令行打开'], ['57', '命令行打开的网页'], ['58', '在表单里选文件夹'], ['59', '看板选项'], ['60', '问题与建议'],
+  ['61', '提示词建单'], ['62', '新建任务默认设置'], ['63', '批量选择任务'], ['64', '批量删除确认'], ['65', '检测到新版本']
 ]
 
 let tasks: Task[] = ['39', '40', '41'].includes(scene) ? [] : structuredClone(seeds)
@@ -194,9 +195,43 @@ const calls: Record<string, (v: any) => unknown> = {
     return { projects }
   },
   'ui.save': () => null,
-  'update.status': () => ({ phase: 'idle', currentVersion: '1.1.0', available: false }),
-  'update.check': () => ({ phase: 'latest', currentVersion: '1.1.0', available: false, lastCheckedAt: env.now() }),
-  'update.install': () => ({ phase: 'done', currentVersion: '1.1.0', installedVersion: '1.1.0', available: false })
+  'update.status': () =>
+    scene === '65'
+      ? {
+          phase: 'available',
+          currentVersion: APP_VERSION,
+          available: true,
+          lastCheckedAt: env.now(),
+          latest: {
+            version: '1.2.0',
+            assetName: 'agy-tasks-v1.2.0.zip',
+            downloadUrl: 'https://github.com/dadadedahuamao/agy-tasks/releases',
+            sha256: 'demo',
+            size: 340000,
+            releaseUrl: 'https://github.com/dadadedahuamao/agy-tasks/releases',
+            notes: '示例更新：支持卡片前置操作、批量删除、提示词建单与自动更新。'
+          }
+        }
+      : { phase: 'idle', currentVersion: APP_VERSION, available: false },
+  'update.check': () =>
+    scene === '65'
+      ? {
+          phase: 'available',
+          currentVersion: APP_VERSION,
+          available: true,
+          lastCheckedAt: env.now(),
+          latest: {
+            version: '1.2.0',
+            assetName: 'agy-tasks-v1.2.0.zip',
+            downloadUrl: 'https://github.com/dadadedahuamao/agy-tasks/releases',
+            sha256: 'demo',
+            size: 340000,
+            releaseUrl: 'https://github.com/dadadedahuamao/agy-tasks/releases',
+            notes: '示例更新：支持卡片前置操作、批量删除、提示词建单与自动更新。'
+          }
+        }
+      : { phase: 'latest', currentVersion: APP_VERSION, available: false, lastCheckedAt: env.now() },
+  'update.install': () => ({ phase: 'done', currentVersion: APP_VERSION, installedVersion: APP_VERSION, available: false })
 }
 const api: Api = {
   request: async (key, v) => JSON.parse(JSON.stringify((await calls[key]!(v && JSON.parse(JSON.stringify(v)))) ?? null)),
@@ -328,7 +363,18 @@ function play(c: Stage) {
     '54': () => {
       c.setF({ project: ['shop-web'] })
       later(() => c.setPop({ type: 'project', anchor: at('[data-k=project]') }))
-    }
+    },
+    '61': () => c.setModal({ type: 'prompt' }),
+    '62': () => c.setModal({ type: 'defaults' }),
+    '63': () => {
+      c.root.querySelector<HTMLElement>('[data-k=batch]')?.click()
+      later(() => {
+        c.root.querySelector<HTMLElement>('[data-id="t31"] .ck')?.click()
+        c.root.querySelector<HTMLElement>('[data-id="t34"] .ck')?.click()
+      }, 80)
+    },
+    '64': () => c.setModal({ type: 'deleteMany', ids: ['t31', 't34'] }),
+    '65': () => c.setModal({ type: 'about' })
   }
   go[scene]?.()
 }
