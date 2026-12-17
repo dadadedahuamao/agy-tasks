@@ -2039,8 +2039,47 @@
   width: 1px;
   background: var(--line-2);
 }
+.ot .feed li:last-child {
+  padding-bottom: 6px;
+}
 .ot .feed li:last-child::before {
   display: none;
+}
+.ot .feed.folded li:last-child::before {
+  display: block;
+  bottom: -6px;
+  background: linear-gradient(to bottom, var(--line-2), transparent);
+}
+.ot .feed-top-collapse svg.i {
+  transform: rotate(180deg);
+}
+.ot .feed-toggle {
+  margin-top: 6px;
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-m);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--sunken);
+  border: 1px dashed var(--line-2);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.ot .feed-toggle:hover {
+  background: var(--hover);
+  color: var(--ink);
+  border-style: solid;
+}
+.ot .feed-toggle svg.i {
+  transition: transform 0.2s var(--ease);
+}
+.ot .feed-toggle[aria-expanded="true"] svg.i {
+  transform: rotate(180deg);
 }
 .ot .feed .ic {
   width: 22px;

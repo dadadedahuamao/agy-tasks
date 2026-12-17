@@ -9,23 +9,57 @@ import { Pics } from './images.tsx'
 import { has } from './views.tsx'
 
 export type Tab = 'activity' | 'desc' | 'files'
+/** 动态列表默认展示条数，超出部分折叠 */
+const FEED_PREVIEW = 5
 
-const Feed = ({ items, live }: { items: FeedItem[]; live: boolean }) => (
-  <ul class="feed">
-    {items.map((e, i) => (
-      <li class={live && i === 0 ? 'cur' : ''}>
-        <span class="ic">
-          <Icon n={FEED_ICON[e.kind] ?? 'wrench'} />
-        </span>
-        <div class="tx">
-          {e.text}
-          {e.detail && <span class="mono">{e.detail}</span>}
-        </div>
-        <time class="num">{hm(e.at)}</time>
-      </li>
-    ))}
-  </ul>
-)
+/** 渲染任务执行动态时间轴，默认展示最新前 5 条并支持展开与再次收起 */
+function Feed({ items, live }: { items: FeedItem[]; live: boolean }) {
+  const [expanded, setExpanded] = useState(false)
+  const secRef = useRef<HTMLDivElement>(null)
+  const canFold = items.length > FEED_PREVIEW
+  const visible = !canFold || expanded ? items : items.slice(0, FEED_PREVIEW)
+  const hidden = items.length - visible.length
+  /** 收起多余动态并将视口平滑对齐到动态区 */
+  const collapse = () => {
+    setExpanded(false)
+    secRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+  return (
+    <div class="sec" ref={secRef}>
+      <div class="sec-h">
+        <span>动态</span>
+        <span class="num dim">{items.length}</span>
+        <span class="grow" />
+        {canFold && expanded && (
+          <button type="button" class="btn ghost sm feed-top-collapse" onClick={collapse}>
+            <Icon n="chevron-down" s />
+            收起
+          </button>
+        )}
+      </div>
+      <ul class={'feed' + (canFold && !expanded ? ' folded' : '')}>
+        {visible.map((e, i) => (
+          <li class={live && i === 0 ? 'cur' : ''}>
+            <span class="ic">
+              <Icon n={FEED_ICON[e.kind] ?? 'wrench'} />
+            </span>
+            <div class="tx">
+              {e.text}
+              {e.detail && <span class="mono">{e.detail}</span>}
+            </div>
+            <time class="num">{hm(e.at)}</time>
+          </li>
+        ))}
+      </ul>
+      {canFold && (
+        <button type="button" class="feed-toggle" aria-expanded={expanded} onClick={() => (expanded ? collapse() : setExpanded(true))}>
+          <Icon n="chevron-down" s />
+          <span>{expanded ? `收起动态（仅显示前 ${FEED_PREVIEW} 条）` : `展开其余 ${hidden} 条动态`}</span>
+        </button>
+      )}
+    </div>
+  )
+}
 /** 会话内容里的常用 Markdown：代码、加粗、标题和列表 */
 const inline = (s: string) =>
   s.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]*\))/).map((p) => {
@@ -251,12 +285,7 @@ function Activity({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }
           <Talk items={talk} live={st === 'running'} />
         </div>
       )}
-      {d && d.feed.length > 0 && (
-        <div class="sec">
-          <div class="sec-h">动态</div>
-          <Feed items={d.feed} live={st === 'running'} />
-        </div>
-      )}
+      {d && d.feed.length > 0 && <Feed items={d.feed} live={st === 'running'} />}
     </>
   )
 }
