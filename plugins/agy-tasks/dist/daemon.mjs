@@ -158,7 +158,7 @@ var connect = async (cwd, full) => {
     })
   };
   try {
-    await link.call("initialize", { protocolVersion: 1, clientInfo: { name: "agy-tasks", title: "Agy Tasks", version: "1.3.0" }, clientCapabilities: { elicitation: { form: {} } } }, 3e4);
+    await link.call("initialize", { protocolVersion: 1, clientInfo: { name: "agy-tasks", title: "Agy Tasks", version: "1.4.0" }, clientCapabilities: { elicitation: { form: {} } } }, 3e4);
   } catch (e) {
     void link.close();
     throw e;
@@ -2524,9 +2524,9 @@ function makeApi(s2, feed2, saveUi = () => {
     "folder.list": (p) => s2.folders(p.path),
     "project.add": (p) => s2.addProject(p.path),
     "project.remove": (p) => s2.dropProject(p.id),
-    "update.status": () => updater2?.status() ?? { phase: "idle", currentVersion: true ? "1.3.0" : "1.1.0", available: false },
-    "update.check": (p) => updater2?.check({ force: !!p.force, silent: !!p.silent }) ?? { phase: "idle", currentVersion: true ? "1.3.0" : "1.1.0", available: false },
-    "update.install": () => updater2?.install() ?? { phase: "idle", currentVersion: true ? "1.3.0" : "1.1.0", available: false },
+    "update.status": () => updater2?.status() ?? { phase: "idle", currentVersion: true ? "1.4.0" : "1.1.0", available: false },
+    "update.check": (p) => updater2?.check({ force: !!p.force, silent: !!p.silent }) ?? { phase: "idle", currentVersion: true ? "1.4.0" : "1.1.0", available: false },
+    "update.install": () => updater2?.install() ?? { phase: "idle", currentVersion: true ? "1.4.0" : "1.1.0", available: false },
     "tool.create": (p) => create(s2, p),
     "tool.list": (p) => list(s2, p)
   };
@@ -3812,7 +3812,7 @@ var feed = new Feed();
 var store = new Store(kv, log);
 var s = new Service({ store, connect, dir, log, post: (event, payload) => feed.push(event, payload) });
 var updater = new Updater({
-  currentVersion: "1.3.0",
+  currentVersion: "1.4.0",
   repo: "dadadedahuamao/agy-tasks",
   dataDir: dir,
   kv,
@@ -3866,7 +3866,7 @@ var server = createServer3((socket) => {
       if (given.length !== token.length || !timingSafeEqual2(given, token)) return void socket.destroy();
       known = true;
       sockets.add(socket);
-      return send({ hello: { version: "1.3.0", busy: s.running > 0 } });
+      return send({ hello: { version: "1.4.0", busy: s.running > 0 } });
     }
     if (m.method === "quit") {
       if (s.running) return send({ id: m.id, error: { message: "正在执行任务", code: "conflict" } });
@@ -3900,7 +3900,7 @@ if (process.platform !== "win32") {
   await rm5(address, { force: true });
 }
 server.listen(address, () => {
-  log(`启动 ${"1.3.0"}，进程 ${process.pid}`);
+  log(`启动 ${"1.4.0"}，进程 ${process.pid}`);
   if (stay) {
     console.log("看板的后台已启动。关闭 agy 后任务会继续执行，按 Ctrl + C 停止。");
     void openWeb(args.includes("--quiet")).then((o) => console.log("网页地址：" + (o.link ?? o.url)), (e) => console.log(e.message));
