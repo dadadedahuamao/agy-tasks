@@ -211,9 +211,9 @@ function play(c: Stage) {
     '12': () => c.setModal({ type: 'run', id: 't31' }),
     '13': () => c.setModal({ type: 'run', id: 't31' }),
     '14': () => c.setDrawer('t28'),
-    '15': () => both('t28', { type: 'chat', id: 't28' }),
+    '15': () => c.setDrawer('t28'),
     '16': () => c.setDrawer('t33'),
-    '17': () => both('t33', { type: 'chat', id: 't33' }),
+    '17': () => c.setDrawer('t33'),
     '18': () =>
       mark(
         't33',

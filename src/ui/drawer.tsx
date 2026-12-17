@@ -241,9 +241,12 @@ function Activity({ t, d, x }: { t: TaskView; d: TaskDetail | null; x: Actions }
         <div class="sec">
           <div class="sec-h">
             <span class="grow">会话</span>
-            <button class="btn ghost sm" onClick={() => x.modal({ type: 'chat', id: t.id })}>
-              展开
-            </button>
+            {r.thread && (
+              <button class="btn ghost sm" disabled={x.busy} title="在独立新窗口中打开此会话" onClick={() => x.thread(t)}>
+                新窗口打开
+                <Icon n="arrow-up-right" s />
+              </button>
+            )}
           </div>
           <Talk items={talk} live={st === 'running'} />
         </div>
@@ -301,10 +304,12 @@ function Description({ t, x }: { t: TaskView; x: Actions }) {
 function DrawerFoot({ t, x }: { t: TaskView; x: Actions }) {
   const busy = x.busy
   const r = t.run
+  /** 渲染打开会话按钮，在独立新窗口打开 agy 会话 */
   const term = (cls: string) => (
-    <button class={'btn ' + cls} onClick={() => x.modal({ type: 'chat', id: t.id })}>
+    <button class={'btn ' + cls} disabled={busy || !r?.thread} title="在独立新窗口中打开会话" onClick={() => x.thread(t)}>
       <Icon n="message-square" s />
       打开会话
+      <Icon n="arrow-up-right" s />
     </button>
   )
   const run = (icon: string, text: string) => (

@@ -1501,12 +1501,14 @@ var Service = class {
     this.queueFiles(t);
     this.touch(t);
   }
-  /** 在终端里打开会话 */
+  /** 在独立终端窗口里打开该任务的 agy 会话 */
   async open(id) {
     const t = this.need(id);
     if (!t.run?.thread) throw new UserError("任务还没有会话");
     if (this.lives.has(id)) throw new UserError("任务正在由看板执行。想在终端里继续，请先停止", "conflict");
+    this.log(`正在为任务 ${code(t)} 打开独立会话窗口（会话：${t.run.thread}）`);
     await this.talks.show(t.run.thread, t.run.path).catch((e) => {
+      this.log(`打开任务 ${code(t)} 独立会话窗口失败：${textOf(e)}`);
       throw new UserError("打开终端失败：" + textOf(e));
     });
     return null;
