@@ -183,7 +183,7 @@
 
 ## 安装、升级与卸载
 
-> **环境要求**：需已安装并登录 **`agy` 命令行**、**Node.js 20+**（`node` 须可在终端直接调用）与 **Git**。若仅安装了 Antigravity 桌面端，仍需安装一次 `agy` CLI（看板通过 `agy acp` 执行任务）。仓库已提交预构建产物，安装无需执行 `npm install`。
+> **环境要求**：需已安装并登录 **`agy` 命令行** 与 **Node.js 20+**（`node` 须可在终端直接调用）。若仅安装了 Antigravity 桌面端，仍需安装一次 `agy` CLI（看板通过 `agy acp` 执行任务）。默认采用**官方 Release 发行包独立安装**，无需克隆源码仓库或执行 `npm install`，安装后可直接在插件内一键热更新；如需 Git 独立工作树与增量文件统计，需本机可用 `git`。
 
 ### 前置：安装 `agy` 命令行（如尚未安装）
 
@@ -203,9 +203,33 @@ curl -fsSL https://antigravity.google/cli/install.sh | bash
 
 将下面这段提示发给 Antigravity 或其他可执行本地命令的 Agent：
 
-> 请帮我安装 Agy Tasks 插件：https://github.com/dadadedahuamao/agy-tasks 。先阅读 README，确认本机已安装并登录 `agy` 命令行和 Node.js 20+，然后克隆仓库并在目录中执行 `npm run setup`。安装完成后告诉我结果。
+> 请帮我以独立发行包方式安装 Agy Tasks 插件：https://github.com/dadadedahuamao/agy-tasks 。先阅读 README，确认本机已安装并登录 `agy` 命令行和 Node.js 20+，从 `https://github.com/dadadedahuamao/agy-tasks/releases/latest/download/update.json` 获取最新版本、ZIP 下载地址与 SHA-256，下载官方 `agy-tasks-v<版本>.zip` 并校验 SHA-256，解压到临时目录后执行 `agy plugin install "<解压目录>"`（若 Windows 客户端运行中占用目录，逐文件同步到 `~/.gemini/config/plugins/agy-tasks` 并最后写入 `mcp_config.json` 触发热重载），清理临时目录后告诉我安装版本与核验结果。
 
-### 方式二：命令行手动安装
+### 方式二：下载发行包手动安装（独立安装）
+
+1. 前往 [GitHub Releases](https://github.com/dadadedahuamao/agy-tasks/releases/latest) 下载最新的 `agy-tasks-v<版本>.zip`（可对照同页 `SHA256SUMS` 校验完整性）。
+2. 将压缩包解压到任意临时目录，在终端执行：
+
+```powershell
+agy plugin install "<解压目录>"
+```
+
+安装完成后可删除临时解压目录，**无需重启 Antigravity 客户端**，左侧栏会出现「任务看板」；在 `agy` 命令行中输入 `/agy-tasks` 即可使用。
+
+### 升级与卸载
+
+- **插件内一键热更新（推荐）**：独立安装后，插件会定期自动检测新版，也可在顶栏「任务看板 ⌄ -> 关于任务看板」点击「检查更新 / 立即更新」，自动下载校验官方发行包并热替换 `~/.gemini/config/plugins/agy-tasks`（支持 Windows 运行中热升级，失败自动回滚，后台空闲后自动切换新版本）。
+- **手动覆盖更新**：从 [GitHub Releases](https://github.com/dadadedahuamao/agy-tasks/releases/latest) 下载新版 ZIP 解压后重新执行 `agy plugin install "<解压目录>"`；若 Windows 客户端占用插件目录导致命令失败，逐文件覆盖 `~/.gemini/config/plugins/agy-tasks` 并将 `mcp_config.json` 放到最后写入以触发热重载。
+- **卸载**：
+  ```powershell
+  agy plugin uninstall agy-tasks
+  ```
+  卸载与升级**均不会删除** `~/.agy-tasks` 中的任务数据与图片。
+
+<details>
+<summary><strong>从源码安装（开发者可选）</strong></summary>
+
+如需基于本地源码调试，可克隆仓库并在目录中执行 `npm run setup`（仓库已提交预构建产物，无需先执行 `npm install`）：
 
 ```powershell
 git clone https://github.com/dadadedahuamao/agy-tasks.git
@@ -213,16 +237,9 @@ cd agy-tasks
 npm run setup
 ```
 
-安装完成后**无需重启 Antigravity 客户端**，左侧栏会出现「任务看板」；在 `agy` 命令行中输入 `/agy-tasks` 即可使用。
+卸载可执行 `npm run setup -- --remove`。
 
-### 升级与卸载
-
-- **升级（支持 Windows 运行中热升级）**：拉取最新代码后重新执行 `npm run setup`（若 Windows 下客户端占用插件目录，安装脚本会自动逐文件刷新并重载 `mcp_config.json`，后台空闲后自动切换新版本）。
-- **卸载**：
-  ```powershell
-  npm run setup -- --remove
-  ```
-  卸载与升级**均不会删除** `~/.agy-tasks` 中的任务数据与图片。
+</details>
 
 ---
 
@@ -297,7 +314,7 @@ npm run check
 | `npm test` | 运行离线单元测试套件（内置 `test/agy.mjs` 模拟 `agy`，不联网） |
 | `npm run check` | 一键完成类型检查、构建与全部单元测试 |
 
-> `plugins/agy-tasks/dist/` 产物需要随仓库一起提交，供用户克隆后直接通过 `npm run setup` 安装使用。
+> `plugins/agy-tasks/dist/` 产物随仓库提交，供构建官方发行包及源码模式开发安装使用。
 
 - 架构与设计文档：[docs/设计说明.md](docs/设计说明.md)（架构图、状态流转、14 条核心工程取舍）
 - 交互原型：[docs/prototype/Agy-Tasks.html](docs/prototype/Agy-Tasks.html)
