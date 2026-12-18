@@ -208,7 +208,7 @@ var daemonScript = (dist2) => path2.join(dist2, "daemon.mjs");
 
 // src/service/server.ts
 var dist = path3.dirname(fileURLToPath(import.meta.url));
-var wire = new Wire(dataDir(), daemonScript(dist), "1.6.3");
+var wire = new Wire(dataDir(), daemonScript(dist), "1.6.4");
 var boardHash = (() => {
   try {
     return createHash3("sha256").update(readFileSync2(path3.join(dist, "board.html"))).digest("hex").slice(0, 8);
@@ -217,7 +217,7 @@ var boardHash = (() => {
   }
 })();
 process.chdir(os2.homedir());
-var BOARD = `ui://agy-tasks/board-${"1.6.3"}-${boardHash}.html`;
+var BOARD = `ui://agy-tasks/board-${"1.6.4"}-${boardHash}.html`;
 var PAGE = "text/html;profile=mcp-app";
 var VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 var shows = false;
@@ -332,7 +332,7 @@ var handlers = {
     return {
       protocolVersion: VERSIONS.includes(p?.protocolVersion) ? p.protocolVersion : VERSIONS[0],
       capabilities: { tools: { listChanged: true }, resources: {} },
-      serverInfo: { name: "agy-tasks", title: "任务看板", version: "1.6.3" }
+      serverInfo: { name: "agy-tasks", title: "任务看板", version: "1.6.4" }
     };
   },
   ping: () => ({}),

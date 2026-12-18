@@ -205,7 +205,7 @@ var daemonScript = (dist2) => path2.join(dist2, "daemon.mjs");
 
 // src/service/page.ts
 var dist = path3.dirname(fileURLToPath(import.meta.url));
-var wire = new Wire(dataDir(), daemonScript(dist), "1.6.3");
+var wire = new Wire(dataDir(), daemonScript(dist), "1.6.4");
 process.chdir(os2.homedir());
 var { ANTIGRAVITY_SIDECAR_WEB_PORT: port, ANTIGRAVITY_SIDECAR_UI_TOKEN: pass = "", ANTIGRAVITY_LS_ADDRESS: address, ANTIGRAVITY_CSRF_TOKEN: token, ANTIGRAVITY_AGENTAPI_EXE: exe } = process.env;
 var MAX_BODY = 4 << 20;
