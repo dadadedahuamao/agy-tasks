@@ -445,12 +445,12 @@ export function UpdateToast({
 
   const title =
     update.phase === 'done'
-      ? '任务看板更新完成'
+      ? '更新完成'
       : update.phase === 'updating'
-        ? '正在更新任务看板'
+        ? '正在更新'
         : update.phase === 'error'
-          ? update.errorTitle || '任务看板更新失败'
-          : '发现任务看板新版本'
+          ? update.errorTitle || '更新失败'
+          : '发现新版本'
 
   const summary =
     update.phase === 'done'
@@ -464,10 +464,7 @@ export function UpdateToast({
   return (
     <div class="update-toast" role="status" aria-live="polite" data-phase={update.phase}>
       <div class="ut-head">
-        <div class="ut-title-wrap">
-          <span class={`ut-dot ${dotCls}`} />
-          <span>{title}</span>
-        </div>
+        <span class="ut-plugin-name" title="Agy Tasks · 任务看板">Agy Tasks · 任务看板</span>
         <div class="ut-head-right">
           <span class="ut-ver-pill">v{currentVer} → v{targetVer}</span>
           {update.phase === 'updating' && (
@@ -476,6 +473,11 @@ export function UpdateToast({
             </button>
           )}
         </div>
+      </div>
+
+      <div class="ut-title-wrap">
+        <span class={`ut-dot ${dotCls}`} />
+        <span>{title}</span>
       </div>
 
       {update.phase === 'updating' ? (
