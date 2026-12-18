@@ -359,8 +359,8 @@ function play(c: Stage) {
     '59': () => c.setPop({ type: 'help', anchor: at('[data-k=help]') }),
     '60': () => c.setModal({ type: 'feedback' }),
     '44': () => c.setModal({ type: 'about' }),
-    '45': () => c.setView('inbox'),
-    '46': () => c.setView('inbox'),
+    '45': () => c.setView('board'),
+    '46': () => c.setView('board'),
     '47': () =>
       mark(
         't30',

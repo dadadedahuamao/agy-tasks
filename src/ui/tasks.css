@@ -378,6 +378,56 @@
   flex: 0 1 210px;
   min-width: 120px;
 }
+.ot .search.collapsible {
+  flex: 0 0 32px;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: width 0.2s ease, flex-basis 0.2s ease, background 0.15s;
+}
+.ot .search.collapsible:hover {
+  background: var(--hover);
+}
+.ot .search.collapsible > svg.i {
+  left: 9px;
+  top: 9px;
+}
+.ot .search.collapsible input {
+  width: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: none;
+}
+.ot .search.collapsible.open {
+  flex: 0 1 200px;
+  width: 200px;
+  min-width: 140px;
+  cursor: text;
+}
+.ot .search.collapsible.open:hover {
+  background: none;
+}
+.ot .search.collapsible.open > svg.i {
+  left: 11px;
+}
+.ot .search.collapsible.open input {
+  width: 100%;
+  padding: 0 30px 0 32px;
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.ot .search.collapsible.open input:focus {
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+.ot .btn.icon-only {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
 .ot .search > svg.i {
   position: absolute;
   left: 11px;
@@ -2595,8 +2645,9 @@
 .ot.w-m .seg button {
   padding: 0 9px;
 }
-.ot.w-m .search {
-  flex-basis: 150px;
+.ot.w-m .search.collapsible.open {
+  flex-basis: 156px;
+  width: 156px;
 }
 /* 会话旁边的侧面板：各组从上往下排，等你处理的放最前 */
 .ot.w-s .top {
@@ -2614,9 +2665,10 @@
   margin-left: -6px;
 }
 /* 按最小宽度参与换行，筛选按钮才能留在同一行 */
-.ot.w-s .top .search {
-  flex: 1 1 96px;
-  min-width: 0;
+.ot.w-s .top .search.collapsible.open {
+  flex: 1 1 110px;
+  width: auto;
+  min-width: 96px;
 }
 .ot.w-s .top > span.grow {
   display: none;
