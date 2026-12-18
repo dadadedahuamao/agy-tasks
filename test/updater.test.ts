@@ -11,7 +11,7 @@ import { fileKV } from '../src/service/files.ts'
 import { createProxyAwareFetch, parseProxyUrl, readEnvProxy, shouldBypassProxy } from '../src/service/http.ts'
 import { Updater } from '../src/service/updater.ts'
 import { createZip } from '../src/service/zip.ts'
-import { compareVersions, isNewerVersion } from '../src/shared/update.ts'
+import { compareVersions, isNewerVersion, isPageVersionOutdated } from '../src/shared/update.ts'
 
 /** 构造有效的 Agy Tasks 发行包 ZIP 与 SHA-256 */
 function buildAgyReleaseZip(version: string) {
@@ -31,6 +31,15 @@ test('版本号数值比较满足 SemVer 规范', () => {
   assert.equal(compareVersions('1.1.10', '1.1.9'), 1)
   assert.equal(isNewerVersion('1.1.10', '1.1.9'), true)
   assert.equal(isNewerVersion('1.0.6', '1.1.0'), false)
+})
+
+test('前端旧页面缓存落后于后台服务版本时能准确识别版本错位', () => {
+  assert.equal(isPageVersionOutdated('1.6.2', '1.6.4'), true)
+  assert.equal(isPageVersionOutdated('v1.6.2', 'v1.6.10'), true)
+  assert.equal(isPageVersionOutdated('1.6.4', '1.6.4'), false)
+  assert.equal(isPageVersionOutdated('1.6.5', '1.6.4'), false)
+  assert.equal(isPageVersionOutdated('1.6.2', undefined), false)
+  assert.equal(isPageVersionOutdated('1.6.2', 'invalid'), false)
 })
 
 test('代理地址解析支持 Windows 多协议格式、环境变量与 NO_PROXY 绕过规则', () => {

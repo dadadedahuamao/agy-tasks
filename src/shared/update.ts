@@ -48,6 +48,13 @@ export function isNewerVersion(remote: string, current: string): boolean {
   return compareVersions(remote, current) > 0
 }
 
+/** 判断当前打开的前端页面版本是否落后于已运行的后台服务版本 */
+export function isPageVersionOutdated(pageVersion: string, serviceVersion?: string): boolean {
+  const remote = normalizeVersion(serviceVersion ?? '')
+  const local = normalizeVersion(pageVersion)
+  return !!remote && !!local && isNewerVersion(remote, local)
+}
+
 /** 将字节数格式化为易读的文件体积文案 */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return ''
