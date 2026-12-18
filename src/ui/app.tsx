@@ -10,7 +10,7 @@ import { code, dayKey, monday, recentProjects } from '../shared/util.ts'
 declare const APP_VERSION: string
 import { type Anchor, Icon, MI, Pop, rectOf, surfaceOpen, TriCheck } from './base.tsx'
 import { Answer, Archive, useDetail } from './drawer.tsx'
-import { type Api, db, defaultsSummary, env } from './env.ts'
+import { type Api, db, env } from './env.ts'
 import { bindImages, upload } from './images.tsx'
 import { ChatModal, Confirm, CONFIRM, type ConfirmType, DefaultsModal, DeleteConfirm, type Draft, Policy, Reject, RunModal, TaskForm } from './forms.tsx'
 import { FolderPicker } from './folders.tsx'
@@ -1000,7 +1000,6 @@ export function App({ api, stage }: { api: Api; stage?: (s: Stage) => void }) {
           <div class="sep" />
           <MI
             icon="sliders-horizontal"
-            note={defaultsSummary()}
             disabled={phase !== 'ready' || readOnly}
             onClick={() => {
               x.closePop()
